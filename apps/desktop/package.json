@@ -1,7 +1,7 @@
 {
   "name": "bettercolab-desktop",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "BetterColab 本地原生 Google Colab 多模态 AI 创作工作台前端",
   "type": "module",
   "scripts": {

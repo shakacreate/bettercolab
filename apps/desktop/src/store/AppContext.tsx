@@ -93,8 +93,9 @@ interface AppContextValue {
   dismissToast: () => void;
 
   selectGpuTier: (tier: ConcreteGpuTier) => void;
-  connectColab: (tier?: GpuTier) => Promise<boolean>;
-  disconnectColab: () => Promise<boolean>;
+  connectColab: (tier?: GpuTier, options?: { silentError?: boolean }) => Promise<boolean>;
+  disconnectColab: (options?: { silent?: boolean; keepPreparing?: boolean }) => Promise<boolean>;
+  retryConnectColab: () => Promise<void>;
   cancellingConnection: boolean;
   preparingEnv: boolean;
   autoConnectAndPrepare: (modelId: string, variantId: string) => Promise<void>;
@@ -230,7 +231,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const readRuntimeStatus = async () => {
     const revision = ++statusRevision.current;
     const status = await apiClient.getColabStatus();
-    if (revision === statusRevision.current) { observeConnect(status); setColab(status); }
+    if (revision === statusRevision.current) {
+      observeConnect(status);
+      colabStateRef.current = status.state;
+      setColab(status);
+    }
     return status;
   };
 
@@ -395,6 +400,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [preparingEnv, setPreparingEnv] = useState(false);
   const [verifyingTarget, setVerifyingTarget] = useState<{ modelId: string; variantId: string } | null>(null);
   const pendingAutoDeployRef = useRef<{ modelId: string; variantId: string } | null>(null);
+  const autoRecoveringRef = useRef(false);
+  const lastConnectErrorRef = useRef<{ status?: number; message: string } | null>(null);
+  const colabStateRef = useRef<ColabStatus['state']>('disconnected');
+  colabStateRef.current = colab.state;
 
   const showToast = (tone: ToastMessage['tone'], text: string) => {
     setToast({ id: String(Date.now()), tone, text });
@@ -541,8 +550,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? {...prev, activeModelId: undefined, activeVariantId: undefined, gpuName: undefined, tunnelPort: undefined, ...tick}
           : {...prev, ...tick});
         if (tick.state === 'disconnected' || tick.state === 'error') {
-          pendingAutoDeployRef.current = null;
-          setPreparingEnv(false);
+          if (!autoRecoveringRef.current) {
+            pendingAutoDeployRef.current = null;
+            setPreparingEnv(false);
+          }
           setVerifyingTarget(null);
           setVerifyProgressNote('');
           setDownloadProgress(null);
@@ -821,12 +832,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAccountOpen(true); return true;
   };
 
-  const connectColab = async (selectedTier: GpuTier = preferredTier.current): Promise<boolean> => {
-    if (requireBinding('连接算力') || pendingCommand.current || colab.state === 'connecting') return false;
+  const connectColab = async (
+    selectedTier: GpuTier = preferredTier.current,
+    options?: { silentError?: boolean }
+  ): Promise<boolean> => {
+    if (requireBinding('连接算力') || pendingCommand.current || colabStateRef.current === 'connecting') return false;
     const command = ++runtimeCommand.current;
     ++statusRevision.current;
     pendingCommand.current = 'connect';
+    lastConnectErrorRef.current = null;
     setConnectionProgress('');
+    colabStateRef.current = 'connecting';
     setColab(prev => ({...prev, state: 'connecting', gpuTier: selectedTier}));
     if (backendMode === 'live') {
       // A separate disconnect POST may reach the sidecar before a submitted
@@ -839,15 +855,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const status = await apiClient.connectColab(selectedTier);
         if (command !== runtimeCommand.current) return false;
         ++statusRevision.current;
+        colabStateRef.current = status.state;
         setColab(status);
         if (status.state !== 'connected') return false;
         showToast('ok', '已连接 Colab GPU 运行时');
         return true;
       } catch (err) {
         if (command !== runtimeCommand.current) return false;
+        const msg = safeServiceMessage(err);
+        lastConnectErrorRef.current = {
+          status: err instanceof ApiError ? err.status : undefined,
+          message: msg
+        };
+        colabStateRef.current = 'error';
         setColab((prev) => ({ ...prev, state: 'error' }));
         void readRuntimeStatus().catch(() => {});
-        showToast('danger', `连接 Colab 失败：${safeServiceMessage(err)}`);
+        if (!options?.silentError) {
+          showToast('danger', `连接 Colab 失败：${msg}`);
+        }
         return false;
       } finally {
         attempt.markAccepted(); // the connect request itself has finished
@@ -864,6 +889,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (command !== runtimeCommand.current) return false;
     pendingCommand.current = null;
     const initialVram = Number(Math.min(spec.vramGb * 0.6, activeVariant.minVramGb * 0.92).toFixed(1));
+    colabStateRef.current = 'connected';
     setColab((prev) => ({
       ...prev,
       state: 'connected',
@@ -883,15 +909,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
-  const disconnectColab = async (): Promise<boolean> => {
+  const disconnectColab = async (options?: {
+    silent?: boolean;
+    keepPreparing?: boolean;
+  }): Promise<boolean> => {
     if (pendingCommand.current === 'disconnect') return false;
-    const cancelling = pendingCommand.current === 'connect' || colab.state === 'connecting';
+    const cancelling = pendingCommand.current === 'connect' || colabStateRef.current === 'connecting';
     const command = ++runtimeCommand.current;
     ++statusRevision.current;
     pendingCommand.current = 'disconnect';
     if (cancelling) setCancellingConnection(true);
     pendingAutoDeployRef.current = null;
-    setPreparingEnv(false);
+    if (!options?.keepPreparing) setPreparingEnv(false);
     setDownloadProgress(null);
     if (backendMode === 'live') {
       try {
@@ -918,14 +947,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const status = await apiClient.disconnectColab();
         if (command !== runtimeCommand.current) return false;
         ++statusRevision.current;
+        colabStateRef.current = status.state;
         setColab(status);
         if (status.state !== 'disconnected') return false;
-        showToast('info', cancelling ? '已取消连接，当前没有已连接的实例。' : '已断开并释放云端 GPU 实例');
+        if (!options?.silent) {
+          showToast('info', cancelling ? '已取消连接，当前没有已连接的实例。' : '已断开并释放云端 GPU 实例');
+        }
         return true;
       } catch (err) {
         if (command !== runtimeCommand.current) return false;
         void readRuntimeStatus().catch(() => {});
-        showToast('danger', `释放实例失败：${safeServiceMessage(err)}`);
+        if (!options?.silent) {
+          showToast('danger', `释放实例失败：${safeServiceMessage(err)}`);
+        }
         return false;
       } finally {
         if (command === runtimeCommand.current) {
@@ -936,6 +970,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     setCancellingConnection(false);
     pendingCommand.current = null;
+    colabStateRef.current = 'disconnected';
     setColab((prev) => ({
       ...prev,
       state: 'disconnected',
@@ -946,7 +981,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       tunnelPort: undefined
     }));
     appendLog('INFO', 'colab_runtime', '用户主动断开并释放 Colab GPU 实例，停止 CU 计费');
-    showToast('info', '已断开并释放云端 GPU 实例');
+    if (!options?.silent) {
+      showToast('info', '已断开并释放云端 GPU 实例');
+    }
     return true;
   };
 
@@ -1328,20 +1365,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('ok', `${model.name} (${variant.quantization}) 权重已补齐并通过强校验，可一键部署`);
   };
 
+  const isTransient503 = (info: { status?: number; message: string } | null) =>
+    info?.status === 503 &&
+    !/配额|余额|并发|无卡|资格|QUOTA_DENIED|quotaExceeded|DENYLISTED/i.test(info.message);
+
+  const clearErrorWithGrace = async (): Promise<boolean> => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const ok = await disconnectColab({ silent: attempt < 2, keepPreparing: true });
+      if (ok) return true;
+      if (attempt < 2) {
+        setConnectionProgress('正在等待 Google 确认上次分配未计费（约 6 秒后自动重置并重连）…');
+        await new Promise((r) => setTimeout(r, 6500));
+      }
+    }
+    return false;
+  };
+
+  const connectWithAutoRecovery = async (): Promise<boolean> => {
+    autoRecoveringRef.current = true;
+    try {
+      let currentState = colabStateRef.current;
+      if (currentState === 'error') {
+        setConnectionProgress('正在安全核对上次会话并重新发起连卡…');
+        const cleared = await clearErrorWithGrace();
+        if (!cleared) return false;
+        currentState = 'disconnected';
+      }
+      if (currentState === 'connected') return true;
+
+      const firstOk = await connectColab(preferredTier.current, { silentError: true });
+      if (firstOk) return true;
+
+      const errInfo = lastConnectErrorRef.current;
+      if (!cancellingConnection && isTransient503(errInfo)) {
+        showToast('info', '遇到 Google 临时 503 抖动，正在安全核对并换新请求自动重连…');
+        setConnectionProgress('首次向 Google 申请实例遇到 503 抖动，正在安全核对并换新请求自动重试…');
+        await new Promise((r) => setTimeout(r, 1500));
+        const cleared = await clearErrorWithGrace();
+        if (cleared) {
+          return await connectColab(preferredTier.current);
+        }
+        return false;
+      }
+
+      if (errInfo) {
+        showToast('danger', `连接 Colab 失败：${errInfo.message}`);
+      }
+      return false;
+    } finally {
+      autoRecoveringRef.current = false;
+    }
+  };
+
+  const retryConnectColab = async (): Promise<void> => {
+    if (requireBinding('重新连接算力')) return;
+    setPreparingEnv(true);
+    try {
+      await connectWithAutoRecovery();
+    } finally {
+      setPreparingEnv(false);
+    }
+  };
+
   const autoConnectAndPrepare = async (modelId: string, variantId: string) => {
     if (requireBinding('一键连卡并配齐环境')) return;
     setPreparingEnv(true);
     try {
-      let currentState = colab.state;
-      if (currentState === 'error') {
-        const cleared = await disconnectColab();
-        if (!cleared) return;
-        currentState = 'disconnected';
-      }
-      if (currentState !== 'connected') {
-        const connected = await connectColab();
-        if (!connected) return;
-      }
+      const connected = await connectWithAutoRecovery();
+      if (!connected) return;
 
       if (backendMode === 'live') {
         setVerifyingTarget({ modelId, variantId });
@@ -1736,6 +1827,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         selectGpuTier,
         connectColab,
         disconnectColab,
+        retryConnectColab,
         cancellingConnection,
         preparingEnv,
         autoConnectAndPrepare,

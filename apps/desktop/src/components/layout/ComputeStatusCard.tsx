@@ -47,6 +47,7 @@ export const ComputeStatusCard: React.FC = () => {
     setGpuPickerOpen,
     connectColab,
     disconnectColab,
+    retryConnectColab,
     cancellingConnection,
     activeModel,
     activeVariant,
@@ -205,7 +206,7 @@ export const ComputeStatusCard: React.FC = () => {
         <button
           type="button"
           disabled={cancellingConnection}
-          onClick={disconnectColab}
+          onClick={() => void disconnectColab()}
           className="w-full inline-flex items-center justify-center gap-2 rounded-full border px-3 py-2.5 text-[14px] font-semibold transition-colors"
           style={{
             backgroundColor: 'var(--danger-soft)',
@@ -217,19 +218,36 @@ export const ComputeStatusCard: React.FC = () => {
           <span>{cancellingConnection ? '正在取消连接…' : isConnecting ? '取消连接' : '断开并释放实例'}</span>
         </button>
       ) : isError ? (
-        <button
-          type="button"
-          onClick={disconnectColab}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-full border px-3 py-2.5 text-[14px] font-semibold transition-colors"
-          style={{
-            backgroundColor: 'var(--danger-soft)',
-            borderColor: 'var(--danger-border)',
-            color: 'var(--danger)'
-          }}
-        >
-          <Power className="w-4 h-4" />
-          <span>断开并重置上次会话</span>
-        </button>
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            disabled={preparingEnv}
+            onClick={() =>
+              hasBuiltinWorkflow(activeModel.id)
+                ? void autoConnectAndPrepare(activeModel.id, activeVariant.id)
+                : void retryConnectColab()
+            }
+            className="w-full inline-flex items-center justify-center gap-2 rounded-full px-3 py-2.5 text-[14px] font-semibold text-white transition-colors disabled:opacity-60"
+            style={{ backgroundColor: 'var(--accent)' }}
+          >
+            <Zap className="w-4 h-4" />
+            <span>{preparingEnv ? '正在重置并重连…' : '重置并重新连卡'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={preparingEnv}
+            onClick={() => void disconnectColab()}
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-semibold transition-colors disabled:opacity-50 hover:bg-[var(--danger-soft)]"
+            style={{
+              backgroundColor: 'transparent',
+              borderColor: 'var(--danger-border)',
+              color: 'var(--danger)'
+            }}
+          >
+            <Power className="w-3.5 h-3.5" />
+            <span>仅重置会话（不重连）</span>
+          </button>
+        </div>
       ) : (
         <button
           type="button"

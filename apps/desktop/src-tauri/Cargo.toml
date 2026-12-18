@@ -1,6 +1,6 @@
 [package]
 name = "bettercolab"
-version = "1.0.0"
+version = "1.0.1"
 description = "BetterColab — 本地原生 Google Colab 多模态 AI 创作工作台"
 authors = ["BetterColab Contributors"]
 edition = "2021"
