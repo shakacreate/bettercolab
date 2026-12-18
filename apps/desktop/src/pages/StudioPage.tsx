@@ -20,6 +20,7 @@ import {
 import { formatBytes, GPU_TIER_SPECS, getCompatibility, hasBuiltinWorkflow } from '../data/catalog';
 import { useApp } from '../store/AppContext';
 import type { ConcreteGpuTier, OutputType } from '../types/bettercolab';
+import { parseConnectPhase } from '../utils/connectStage';
 
 function formatElapsedSeconds(createdAt?: string, nowMs = Date.now()): string {
   if (!createdAt) return '00:00';
@@ -171,9 +172,15 @@ export const StudioPage: React.FC = () => {
       pipeline.overallStatus === 'running');
   const needsEnvPrepare = backendMode === 'live' && workflowSupported && !isModelLoaded;
 
+  const preparingPhase = parseConnectPhase(
+    connectionProgress,
+    GPU_TIER_SPECS[currentGpu].shortName,
+    Boolean(colab.drivePromptId)
+  );
+
   const preparingSummary = (() => {
     if (colab.state === 'connecting') {
-      return connectionProgress || `正在连接 ${GPU_TIER_SPECS[currentGpu].shortName} 并建立加密隧道…`;
+      return `${preparingPhase.headline}（${preparingPhase.detail}）`;
     }
     if (isDownloadingCurrent && downloadProgress) {
       return `正在云端补齐权重：${downloadProgress.currentFile}（${downloadProgress.overallPercent}% · ${downloadProgress.speedMbps} MB/s）`;
@@ -191,6 +198,9 @@ export const StudioPage: React.FC = () => {
   })();
 
   const preparingPercent = (() => {
+    if (colab.state === 'connecting') {
+      return preparingPhase.percent;
+    }
     if (isDownloadingCurrent && downloadProgress) {
       return Math.max(5, Math.min(99, Math.round(downloadProgress.overallPercent)));
     }
@@ -211,7 +221,7 @@ export const StudioPage: React.FC = () => {
       const weighted = doneCount + (activeIdx >= 0 ? 0.5 : 0);
       return Math.max(8, Math.min(95, Math.round((weighted / pipeline.stages.length) * 100)));
     }
-    return colab.state === 'connecting' ? 18 : 25;
+    return 25;
   })();
 
   const latestCompleted = jobs.find((j) => j.status === 'completed') ?? null;

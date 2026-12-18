@@ -3,6 +3,7 @@ import { ArrowLeftRight, Cpu, Power, ShieldCheck, Zap } from 'lucide-react';
 import { GPU_TIER_SPECS, hasBuiltinWorkflow } from '../../data/catalog';
 import { useApp } from '../../store/AppContext';
 import type { ConcreteGpuTier } from '../../types/bettercolab';
+import { parseConnectPhase } from '../../utils/connectStage';
 
 function Sparkline({ values, max }: { values: number[]; max: number }) {
   if (values.length < 2 || max <= 0) return null;
@@ -60,6 +61,8 @@ export const ComputeStatusCard: React.FC = () => {
   const isError = colab.state === 'error';
   const currentGpu = (colab.gpuTier === 'AUTO' ? 'A100_40G' : colab.gpuTier) as ConcreteGpuTier;
   const spec = GPU_TIER_SPECS[currentGpu];
+  const connectPhase = parseConnectPhase(connectionProgress, spec.shortName, Boolean(colab.drivePromptId));
+  const stepLabels = ['申请卡', '启内核', '挂Drive', '建隧道'] as const;
 
   const vramPct = colab.vramTotalGb > 0 ? Math.min(100, (colab.vramUsedGb / colab.vramTotalGb) * 100) : 0;
   const drivePct = colab.driveTotalGb > 0 ? Math.min(100, (colab.driveUsedGb / colab.driveTotalGb) * 100) : 0;
@@ -82,7 +85,9 @@ export const ComputeStatusCard: React.FC = () => {
               backgroundColor: isConnected
                 ? 'var(--ok)'
                 : isConnecting
-                  ? 'var(--warn)'
+                  ? connectPhase.cardAcquired
+                    ? 'var(--ok)'
+                    : 'var(--warn)'
                   : isError
                     ? 'var(--danger)'
                     : 'var(--text-muted)'
@@ -95,7 +100,9 @@ export const ComputeStatusCard: React.FC = () => {
             {isConnected
               ? '云端算力在线'
               : isConnecting
-                ? '正在连接 Colab…'
+                ? connectPhase.cardAcquired
+                  ? `已抢到 ${spec.shortName}（${connectPhase.step}/4）`
+                  : '申请显卡中（1/4）'
                 : isError
                   ? '连接异常（需重置）'
                   : '云端实例未连接'}
@@ -103,10 +110,75 @@ export const ComputeStatusCard: React.FC = () => {
         </div>
       </div>
 
-      {isConnecting && !cancellingConnection && connectionProgress && (
-        <p role="status" className="text-[13px] leading-5" style={{ color: 'var(--text-secondary)' }}>
-          {connectionProgress}
-        </p>
+      {isConnecting && !cancellingConnection && (
+        <div
+          role="status"
+          className="rounded-2xl border px-3 py-2.5 flex flex-col gap-2"
+          style={{
+            backgroundColor: connectPhase.cardAcquired ? 'var(--ok-soft)' : 'var(--bg-subtle)',
+            borderColor: connectPhase.cardAcquired ? 'var(--ok-border, var(--border-default))' : 'var(--border-default)'
+          }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[12px] font-bold truncate"
+              style={{ color: connectPhase.cardAcquired ? 'var(--ok)' : 'var(--text-primary)' }}
+            >
+              {connectPhase.headline}
+            </span>
+            <span className="text-[11px] font-semibold tabular-nums shrink-0" style={{ color: 'var(--text-muted)' }}>
+              {connectPhase.step}/4
+            </span>
+          </div>
+
+          <div className="grid grid-cols-4 gap-1">
+            {stepLabels.map((lbl, idx) => {
+              const stepNum = idx + 1;
+              const done = stepNum < connectPhase.step;
+              const active = stepNum === connectPhase.step;
+              return (
+                <div key={lbl} className="flex flex-col gap-1">
+                  <div
+                    className="h-1.5 rounded-full transition-all"
+                    style={{
+                      backgroundColor: done
+                        ? 'var(--ok)'
+                        : active
+                          ? connectPhase.cardAcquired
+                            ? 'var(--ok)'
+                            : 'var(--accent)'
+                          : 'var(--border-default)'
+                    }}
+                  />
+                  <span
+                    className="text-[10px] text-center truncate"
+                    style={{
+                      color: active || done ? 'var(--text-primary)' : 'var(--text-muted)',
+                      fontWeight: active ? 700 : 500
+                    }}
+                  >
+                    {lbl}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          <p className="text-[12px] leading-4" style={{ color: 'var(--text-secondary)' }}>
+            {connectPhase.detail}
+          </p>
+
+          {connectPhase.step === 3 && (
+            <p
+              className="text-[11px] leading-4 font-medium"
+              style={{ color: connectPhase.needsDriveBrowserApproval ? 'var(--warn)' : 'var(--text-muted)' }}
+            >
+              {connectPhase.needsDriveBrowserApproval
+                ? '请在弹出的浏览器页完成 Google Drive 授权，同意后会自动继续。'
+                : '挂载 Drive 通常需 15~60 秒，显卡已锁稳，请勿提前取消。'}
+            </p>
+          )}
+        </div>
       )}
 
       {/* 可视化算力卡切换卡片入口 */}
@@ -148,7 +220,11 @@ export const ComputeStatusCard: React.FC = () => {
             显存占用 (VRAM)
           </span>
           <span className="text-[14px] font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-            {isConnected ? `${colab.vramUsedGb.toFixed(1)} / ${colab.vramTotalGb} GB` : `0 / ${colab.vramTotalGb} GB`}
+            {isConnected
+              ? `${colab.vramUsedGb.toFixed(1)} / ${colab.vramTotalGb} GB`
+              : isConnecting && connectPhase.cardAcquired
+                ? `已分配 · ${colab.vramTotalGb > 0 ? colab.vramTotalGb : spec.vramGb} GB`
+                : `0 / ${colab.vramTotalGb} GB`}
           </span>
         </div>
         <div className="w-full h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--border-default)' }}>

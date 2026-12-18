@@ -3,6 +3,7 @@ import { CheckCircle2, Cpu, Gauge, ShieldAlert, Sparkles, X, Zap } from 'lucide-
 import { GPU_TIER_SPECS, getCompatibility } from '../../data/catalog';
 import { useApp } from '../../store/AppContext';
 import type { ConcreteGpuTier } from '../../types/bettercolab';
+import { buildFallbackGpuQueue } from '../../utils/connectStage';
 
 const GPU_ORDER: ConcreteGpuTier[] = ['T4', 'L4', 'A100_40G', 'A100_80G', 'H100', 'G4'];
 
@@ -14,8 +15,9 @@ export const GpuPickerModal: React.FC = () => {
     config,
     backendMode,
     selectGpuTier,
-    connectColab,
-    disconnectColab,
+    retryConnectColab,
+    autoFallbackGpu,
+    setAutoFallbackGpu,
     activeModel,
     activeVariant
   } = useApp();
@@ -33,13 +35,13 @@ export const GpuPickerModal: React.FC = () => {
   if (!gpuPickerOpen) return null;
 
   const isConnected = colab.state === 'connected';
+  const fallbackQueue = buildFallbackGpuQueue(draftTier, activeVariant.minVramGb);
 
   const handleConfirm = async (alsoConnect: boolean) => {
     selectGpuTier(draftTier);
     setGpuPickerOpen(false);
     if (alsoConnect) {
-      if (colab.state === 'error' && !(await disconnectColab())) return;
-      await connectColab(draftTier);
+      await retryConnectColab(draftTier);
     }
   };
 
@@ -193,6 +195,34 @@ export const GpuPickerModal: React.FC = () => {
               </button>
             );
           })}
+        </div>
+
+        {/* 智能备选顺延开关条 */}
+        <div
+          className="mx-4 md:mx-6 mb-3 rounded-2xl border px-4 py-3 flex items-center justify-between gap-3"
+          style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-default)' }}
+        >
+          <div className="min-w-0">
+            <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+              当前显卡缺货或 503 时自动顺延备选卡
+            </div>
+            <div className="text-[12px] truncate" style={{ color: 'var(--text-muted)' }}>
+              {autoFallbackGpu
+                ? `顺延队列：${fallbackQueue.map((t) => GPU_TIER_SPECS[t].shortName).join(' → ')}（自动跳过显存不足，绝不降级 CPU）`
+                : '仅尝试当前所选单一显卡，遇到无卡或 503 时直接停止'}
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 shrink-0 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={autoFallbackGpu}
+              onChange={(e) => setAutoFallbackGpu(e.target.checked)}
+              className="w-4 h-4 accent-[var(--accent)]"
+            />
+            <span className="text-[13px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              {autoFallbackGpu ? '已开启' : '已关闭'}
+            </span>
+          </label>
         </div>
 
         {/* 底部 Google 风格药丸按钮 */}

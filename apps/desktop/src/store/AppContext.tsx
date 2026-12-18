@@ -8,6 +8,7 @@ import {
   createInitialVerifyMap
 } from '../data/catalog';
 import { ApiError, apiClient } from '../services/apiClient';
+import { buildFallbackGpuQueue } from '../utils/connectStage';
 import type {
   AppConfig,
   AuthStatus, AuthMethod,
@@ -49,6 +50,8 @@ interface AppContextValue {
   fillExamplePrompt: () => void;
   weightStorageTarget: WeightStorageTarget;
   setWeightStorageTarget: (v: WeightStorageTarget) => void;
+  autoFallbackGpu: boolean;
+  setAutoFallbackGpu: (v: boolean) => void;
   gpuPickerOpen: boolean;
   setGpuPickerOpen: (v: boolean) => void;
   onboardingOpen: boolean;
@@ -94,8 +97,8 @@ interface AppContextValue {
 
   selectGpuTier: (tier: ConcreteGpuTier) => void;
   connectColab: (tier?: GpuTier, options?: { silentError?: boolean }) => Promise<boolean>;
-  disconnectColab: (options?: { silent?: boolean; keepPreparing?: boolean }) => Promise<boolean>;
-  retryConnectColab: () => Promise<void>;
+  disconnectColab: (options?: { silent?: boolean; keepPreparing?: boolean; internal?: boolean }) => Promise<boolean>;
+  retryConnectColab: (tier?: GpuTier) => Promise<void>;
   cancellingConnection: boolean;
   preparingEnv: boolean;
   autoConnectAndPrepare: (modelId: string, variantId: string) => Promise<void>;
@@ -180,6 +183,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               privacyBlur: boolean;
               autoFillExamplePrompt: boolean;
               weightStorageTarget: WeightStorageTarget;
+              autoFallbackGpu: boolean;
             }
           >)
         : {};
@@ -199,6 +203,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [weightStorageTarget, setWeightStorageTarget] = useState<WeightStorageTarget>(
     savedPrefs.weightStorageTarget ?? 'cloud_drive'
   );
+  const [autoFallbackGpu, setAutoFallbackGpu] = useState<boolean>(savedPrefs.autoFallbackGpu ?? true);
 
   const [navPage, setNavPage] = useState<NavPage>('studio');
   const [gpuPickerOpen, setGpuPickerOpen] = useState<boolean>(false);
@@ -401,6 +406,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [verifyingTarget, setVerifyingTarget] = useState<{ modelId: string; variantId: string } | null>(null);
   const pendingAutoDeployRef = useRef<{ modelId: string; variantId: string } | null>(null);
   const autoRecoveringRef = useRef(false);
+  const userCancelledRef = useRef(false);
+  const autoFallbackGpuRef = useRef(autoFallbackGpu);
+  autoFallbackGpuRef.current = autoFallbackGpu;
+  const activeVariantMinVramRef = useRef(activeVariant.minVramGb);
+  activeVariantMinVramRef.current = activeVariant.minVramGb;
   const lastConnectErrorRef = useRef<{ status?: number; message: string } | null>(null);
   const colabStateRef = useRef<ColabStatus['state']>('disconnected');
   colabStateRef.current = colab.state;
@@ -438,13 +448,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           backendUrl,
           privacyBlur,
           autoFillExamplePrompt,
-          weightStorageTarget
+          weightStorageTarget,
+          autoFallbackGpu
         })
       );
     } catch {
       // 忽略写入异常
     }
-  }, [config, backendMode, backendUrl, privacyBlur, autoFillExamplePrompt, weightStorageTarget]);
+  }, [config, backendMode, backendUrl, privacyBlur, autoFillExamplePrompt, weightStorageTarget, autoFallbackGpu]);
 
   useEffect(() => {
     try {
@@ -837,6 +848,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     options?: { silentError?: boolean }
   ): Promise<boolean> => {
     if (requireBinding('连接算力') || pendingCommand.current || colabStateRef.current === 'connecting') return false;
+    userCancelledRef.current = false;
     const command = ++runtimeCommand.current;
     ++statusRevision.current;
     pendingCommand.current = 'connect';
@@ -912,7 +924,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const disconnectColab = async (options?: {
     silent?: boolean;
     keepPreparing?: boolean;
+    internal?: boolean;
   }): Promise<boolean> => {
+    if (!options?.internal) {
+      userCancelledRef.current = true;
+    }
     if (pendingCommand.current === 'disconnect') return false;
     const cancelling = pendingCommand.current === 'connect' || colabStateRef.current === 'connecting';
     const command = ++runtimeCommand.current;
@@ -1367,11 +1383,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isTransient503 = (info: { status?: number; message: string } | null) =>
     info?.status === 503 &&
-    !/配额|余额|并发|无卡|资格|QUOTA_DENIED|quotaExceeded|DENYLISTED/i.test(info.message);
+    !/QUOTA_DENIED|quotaExceeded|DENYLISTED|PERMISSION_DENIED|TOO_MANY_ASSIGNMENTS|CONCURRENT/i.test(
+      info.message
+    ) &&
+    !/拒绝本次配额|拒绝并发|未获授权|可用资格列表不包含/.test(info.message);
+
+  const isFallbackableCardError = (info: { status?: number; message: string } | null) => {
+    if (!info) return false;
+    if (info.status === 401 || info.status === 403) return false;
+    if (
+      /未获授权|DENYLISTED|PERMISSION_DENIED|拒绝并发|TOO_MANY_ASSIGNMENTS|CONCURRENT|账号已有|没有可用 Colab 计算单元|已有或尚待核对|未确认释放/i.test(
+        info.message
+      )
+    ) {
+      return false;
+    }
+    if (isTransient503(info) || info.status === 429) return true;
+    return /当前不可用|可用资格列表不包含|拒绝本次配额|GPU_UNAVAILABLE|ACCELERATOR_UNAVAILABLE|NO_CAPACITY|OUT_OF_CAPACITY|INSUFFICIENT_CAPACITY|QUOTA_DENIED_REQUESTED_VARIANTS/i.test(
+      info.message
+    );
+  };
 
   const clearErrorWithGrace = async (): Promise<boolean> => {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const ok = await disconnectColab({ silent: attempt < 2, keepPreparing: true });
+      if (userCancelledRef.current) return false;
+      const ok = await disconnectColab({ silent: attempt < 2, keepPreparing: true, internal: true });
       if (ok) return true;
       if (attempt < 2) {
         setConnectionProgress('正在等待 Google 确认上次分配未计费（约 6 秒后自动重置并重连）…');
@@ -1381,34 +1417,83 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return false;
   };
 
-  const connectWithAutoRecovery = async (): Promise<boolean> => {
+  const connectWithAutoRecovery = async (overrideTier?: GpuTier): Promise<boolean> => {
     autoRecoveringRef.current = true;
+    userCancelledRef.current = false;
     try {
       let currentState = colabStateRef.current;
       if (currentState === 'error') {
         setConnectionProgress('正在安全核对上次会话并重新发起连卡…');
         const cleared = await clearErrorWithGrace();
-        if (!cleared) return false;
+        if (!cleared || userCancelledRef.current) return false;
         currentState = 'disconnected';
       }
       if (currentState === 'connected') return true;
 
-      const firstOk = await connectColab(preferredTier.current, { silentError: true });
-      if (firstOk) return true;
+      const targetTier = overrideTier ?? preferredTier.current;
+      const queue = autoFallbackGpuRef.current
+        ? buildFallbackGpuQueue(targetTier, activeVariantMinVramRef.current)
+        : [(targetTier === 'AUTO' ? 'L4' : targetTier) as ConcreteGpuTier];
+      const primary = queue[0];
+      const hasFallbacks = autoFallbackGpuRef.current && queue.length > 1;
 
-      const errInfo = lastConnectErrorRef.current;
-      if (!cancellingConnection && isTransient503(errInfo)) {
-        showToast('info', '遇到 Google 临时 503 抖动，正在安全核对并换新请求自动重连…');
-        setConnectionProgress('首次向 Google 申请实例遇到 503 抖动，正在安全核对并换新请求自动重试…');
-        await new Promise((r) => setTimeout(r, 1500));
-        const cleared = await clearErrorWithGrace();
-        if (cleared) {
-          return await connectColab(preferredTier.current);
-        }
-        return false;
+      if (overrideTier && overrideTier !== 'AUTO') {
+        updateConfig({ preferredGpuTier: overrideTier });
       }
 
-      if (errInfo) {
+      const firstOk = await connectColab(primary, { silentError: true });
+      if (firstOk) return true;
+      if (userCancelledRef.current) return false;
+
+      let errInfo = lastConnectErrorRef.current;
+      if (isTransient503(errInfo)) {
+        const label = GPU_TIER_SPECS[primary].shortName;
+        showToast('info', `${label} 遇 Google 临时 503 抖动，正在安全核对并换新请求自动重连…`);
+        setConnectionProgress(`首次向 Google 申请 ${label} 遇 503 抖动，正在安全核对并换新请求自动重试…`);
+        await new Promise((r) => setTimeout(r, 1500));
+        if (userCancelledRef.current) return false;
+        const cleared = await clearErrorWithGrace();
+        if (!cleared || userCancelledRef.current) return false;
+        const retryOk = await connectColab(primary, { silentError: true });
+        if (retryOk) return true;
+        if (userCancelledRef.current) return false;
+        errInfo = lastConnectErrorRef.current;
+      }
+
+      if (hasFallbacks && isFallbackableCardError(errInfo)) {
+        const primaryLabel = GPU_TIER_SPECS[primary].shortName;
+        for (const fallbackTier of queue.slice(1)) {
+          if (userCancelledRef.current) return false;
+          const cleared = await clearErrorWithGrace();
+          if (!cleared || userCancelledRef.current) return false;
+
+          const fbSpec = GPU_TIER_SPECS[fallbackTier];
+          showToast(
+            'info',
+            `${primaryLabel} 暂不可用，正在自动顺延尝试 ${fbSpec.shortName}（${fbSpec.cuPerHour} CU/h）…`
+          );
+          setConnectionProgress(
+            `${primaryLabel} 暂不可用，已核对未扣费，正在自动顺延申请 ${fbSpec.shortName}…`
+          );
+          appendLog(
+            'INFO',
+            'colab_runtime',
+            `${primaryLabel} 分配受阻，按模型最低显存要求自动顺延尝试 ${fbSpec.label}`
+          );
+
+          const fbOk = await connectColab(fallbackTier, { silentError: true });
+          if (fbOk) {
+            updateConfig({ preferredGpuTier: fallbackTier });
+            showToast('ok', `已自动顺延并成功连接 ${fbSpec.shortName}`);
+            return true;
+          }
+          if (userCancelledRef.current) return false;
+          errInfo = lastConnectErrorRef.current;
+          if (!isFallbackableCardError(errInfo)) break;
+        }
+      }
+
+      if (errInfo && !userCancelledRef.current) {
         showToast('danger', `连接 Colab 失败：${errInfo.message}`);
       }
       return false;
@@ -1417,11 +1502,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const retryConnectColab = async (): Promise<void> => {
+  const retryConnectColab = async (tier?: GpuTier): Promise<void> => {
     if (requireBinding('重新连接算力')) return;
     setPreparingEnv(true);
     try {
-      await connectWithAutoRecovery();
+      await connectWithAutoRecovery(tier);
     } finally {
       setPreparingEnv(false);
     }
@@ -1776,6 +1861,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fillExamplePrompt,
         weightStorageTarget,
         setWeightStorageTarget,
+        autoFallbackGpu,
+        setAutoFallbackGpu,
         gpuPickerOpen,
         setGpuPickerOpen,
         onboardingOpen,
