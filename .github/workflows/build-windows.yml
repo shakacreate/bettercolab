@@ -1,0 +1,82 @@
+name: Build BetterColab Windows Exe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install backend & run pytest checks
+        working-directory: apps/backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[test,build]"
+          pytest
+
+      - name: Build Python FastAPI sidecar
+        shell: pwsh
+        run: ./apps/backend/scripts/build-sidecar.ps1 -CopyToTauri
+
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Build Tauri Windows installer
+        working-directory: apps/desktop
+        run: npm run tauri build -- --bundles nsis --config src-tauri/tauri.release.conf.json
+
+      - name: Stage standalone Windows installer
+        shell: pwsh
+        run: |
+          $nsisExe = Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $nsisExe) { throw "NSIS installer .exe not found" }
+          $distWin = New-Item -ItemType Directory -Path "dist-windows" -Force
+          $outExe = Join-Path $distWin.FullName "BetterColab-Windows-Setup.exe"
+          Copy-Item -LiteralPath $nsisExe.FullName -Destination $outExe -Force
+          Get-Item -LiteralPath $outExe | Select-Object Name, Length
+
+      - name: Publish standalone Windows installer to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "latest" }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --target "$env:GITHUB_SHA" --title "BetterColab Latest" --notes "直接点击下方安装包下载即可安装，无需解压压缩包。" --latest 2>$null
+          }
+          gh release upload $tag "dist-windows/BetterColab-Windows-Setup.exe" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Failed to upload BetterColab-Windows-Setup.exe to GitHub Release" }
+
+      - name: Upload BetterColab Windows Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: BetterColab-Windows-Setup
+          if-no-files-found: error
+          path: dist-windows/BetterColab-Windows-Setup.exe

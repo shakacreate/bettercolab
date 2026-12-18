@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family:
+      'Google Sans',
+      'Roboto',
+      'Inter',
+      'HarmonyOS Sans SC',
+      'Microsoft YaHei UI',
+      'PingFang SC',
+      system-ui,
+      sans-serif;
+    /* 彻底告别小字体：全局基准字号 15px，辅助信息不低于 13px */
+    font-size: 15px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  * {
+    box-sizing: border-box;
+    border-color: var(--border-default);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 隐私保护打码：录屏、截图或直播时一键模糊邮箱、路径与实例地址 */
+.privacy-blur {
+  filter: blur(6px);
+  user-select: none;
+  transition: filter 160ms ease;
+}
+
+/* 清爽柔和的桌面滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}

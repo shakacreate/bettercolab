@@ -1,0 +1,9 @@
+BetterColab: minimal feature-gating of russh 0.66.2 (Apache-2.0)
+Upstream: https://static.crates.io/crates/russh/russh-0.66.2.crate
+SHA256: 25af06e8bdcf60aef54e1aae1f26aa586eabdd7692c5167e15f7d5906c9963ec
+Only the packaged library src/, README.md and normalized Cargo.toml are required.
+No cipher/MAC/key-exchange implementation has been changed or newly introduced.
+When neither C-backed provider is selected, omit their ChaCha20 and GCM suites;
+use existing RustCrypto AES-CTR + HMAC-SHA2. Disable compression and SHA-1.
+See bettercolab.patch. This is not an unmodified upstream build.
+For redistribution, omitted upstream src/tests.rs and the cfg(test) test module of src/keys/mod.rs (external ssh-agent/ssh-add tests and test keys).

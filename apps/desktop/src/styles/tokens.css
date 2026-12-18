@@ -1,0 +1,86 @@
+/* BetterColab 设计令牌：Google Material Design 3 / Google AI Studio 清爽浅色风（预留 V2 深色主题） */
+:root {
+  color-scheme: light;
+
+  /* Google Workspace / Gemini 标志性柔和冰蓝灰表面与纯白卡片 */
+  --bg-canvas: #f0f4f9;
+  --bg-surface: #ffffff;
+  --bg-subtle: #e9eef6;
+  --bg-muted-hover: #dde3ea;
+
+  --border-default: #dadce0;
+  --border-strong: #c4c7c5;
+
+  --text-primary: #1f1f1f;
+  --text-secondary: #444746;
+  --text-muted: #5f6368;
+
+  /* Google 主蓝 & M3 选中药丸底色 */
+  --accent: #0b57d0;
+  --accent-hover: #0842a0;
+  --accent-soft: #d3e3fd;
+  --accent-on-soft: #041e49;
+  --accent-border: #a8c7fa;
+
+  /* Google 语义四色 */
+  --ok: #188038;
+  --ok-soft: #e6f4ea;
+  --ok-border: #a8dab5;
+
+  --warn: #e37400;
+  --warn-soft: #fef7e0;
+  --warn-border: #fde293;
+
+  --danger: #d93025;
+  --danger-soft: #fce8e6;
+  --danger-border: #f6aea9;
+
+  /* 预览舞台支持深色影院底与浅色画框切换 */
+  --stage-dark: #131314;
+  --stage-dark-border: #282a2c;
+  --stage-light: #e9eef6;
+
+  /* Google Elevation 柔和投影 */
+  --shadow-xs: 0 1px 2px rgba(60, 64, 67, 0.08), 0 1px 3px rgba(60, 64, 67, 0.04);
+  --shadow-sm: 0 2px 6px rgba(60, 64, 67, 0.10), 0 1px 2px rgba(60, 64, 67, 0.06);
+  --shadow-md: 0 8px 24px rgba(60, 64, 67, 0.14), 0 2px 6px rgba(60, 64, 67, 0.08);
+}
+
+/* V2 开源主题扩展预留：后续可通过设置切换 data-theme="dark" 或跟随系统 */
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-canvas: #131314;
+  --bg-surface: #1e1f20;
+  --bg-subtle: #282a2c;
+  --bg-muted-hover: #333537;
+
+  --border-default: #333537;
+  --border-strong: #444746;
+
+  --text-primary: #e3e3e3;
+  --text-secondary: #c4c7c5;
+  --text-muted: #8e918f;
+
+  --accent: #a8c7fa;
+  --accent-hover: #d3e3fd;
+  --accent-soft: #004a77;
+  --accent-on-soft: #c2e7ff;
+  --accent-border: #0842a0;
+
+  --ok: #81c995;
+  --ok-soft: rgba(129, 201, 149, 0.16);
+  --ok-border: rgba(129, 201, 149, 0.36);
+
+  --warn: #fdd663;
+  --warn-soft: rgba(253, 214, 99, 0.16);
+  --warn-border: rgba(253, 214, 99, 0.36);
+
+  --danger: #f28b82;
+  --danger-soft: rgba(242, 139, 130, 0.16);
+  --danger-border: rgba(242, 139, 130, 0.36);
+
+  --stage-dark: #0e0e0f;
+  --stage-dark-border: #282a2c;
+  --stage-light: #282a2c;
+}

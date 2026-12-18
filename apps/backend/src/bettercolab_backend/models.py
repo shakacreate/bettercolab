@@ -1,0 +1,239 @@
+"""Wire models for the supplied OpenAPI 3.1 contract."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+
+GpuTier = Literal["T4", "L4", "A100_40G", "A100_80G", "H100", "G4", "AUTO"]
+OutputType = Literal["video", "image", "audio"]
+FileStatus = Literal["verified", "missing", "size_mismatch", "partial_residual", "hash_mismatch"]
+StageId = Literal["auth", "instance", "drive", "verify", "deploy", "tunnel"]
+StageStatus = Literal["pending", "running", "done", "blocked", "error"]
+LogLevel = Literal["INFO", "WARN", "ERROR"]
+
+
+class WireModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def optional_is_not_nullable(cls, value: object) -> object:
+        if isinstance(value, Mapping):
+            for field in cls.model_fields.keys() & value.keys():
+                if value[field] is None:
+                    raise ValueError(f"{field} may be omitted but not null")
+        return value
+
+
+class Health(WireModel):
+    status: Literal["ok"]
+    version: str
+    cliReady: bool
+
+
+class AuthLogin(WireModel):
+    method: Literal["auto", "adc", "custom"] = "auto"
+
+
+class AuthStatus(WireModel):
+    authMethod: Literal["adc", "custom"] | None = None
+    adcAvailable: bool | None = None
+    customClientConfigured: bool | None = None
+    authenticated: bool
+    email: str | None = None
+    driveMounted: bool | None = None
+
+
+class AppConfig(WireModel):
+    networkProxyUrl: str = ""
+    driveModelsRoot: str
+    localOutputDir: str
+    backupToDrive: bool
+    defaultModelId: str
+    defaultVariantId: str
+    preferredGpuTier: str
+    idleTimeoutMinutes: int
+    onboardingCompleted: bool
+
+
+class AppConfigPatch(WireModel):
+    networkProxyUrl: str | None = None
+    driveModelsRoot: str | None = None
+    localOutputDir: str | None = None
+    backupToDrive: bool | None = None
+    defaultModelId: str | None = None
+    defaultVariantId: str | None = None
+    preferredGpuTier: str | None = None
+    idleTimeoutMinutes: int | None = None
+    onboardingCompleted: bool | None = None
+
+
+class DriveConfirm(WireModel):
+    promptId: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+class ColabStatus(WireModel):
+    drivePromptId: str | None = None
+    state: Literal["disconnected", "connecting", "connected", "error"]
+    gpuTier: str
+    gpuName: str | None = None
+    vramTotalGb: float
+    vramUsedGb: float
+    ramTotalGb: float
+    ramUsedGb: float
+    driveTotalGb: float
+    driveUsedGb: float
+    cuRemaining: float
+    cuBurnRatePerHour: float
+    idleRemainingSeconds: int
+    activeModelId: str | None = None
+    activeVariantId: str | None = None
+    tunnelPort: int | None = None
+
+
+class ColabConnect(WireModel):
+    manualDrive: bool = False
+    gpuTier: GpuTier
+    highMem: bool = False
+
+
+class VariantSelection(WireModel):
+    variantId: str
+
+
+class DownloadSelection(VariantSelection):
+    backupLocal: bool = False
+
+
+class DeploySelection(VariantSelection):
+    modelId: str
+
+
+class FileVerifyItem(WireModel):
+    fileId: str
+    filename: str
+    drivePath: str
+    expectedBytes: int
+    actualBytes: int
+    hasPartFile: bool | None = None
+    status: FileStatus
+
+
+class VerifyReport(WireModel):
+    modelId: str
+    variantId: str
+    passed: bool
+    verifiedCount: int
+    totalCount: int
+    missingBytes: int
+    checkedAt: str
+    blockReason: str | None = None
+    files: list[FileVerifyItem]
+
+
+class ModelWithVerifyState(WireModel):
+    manifest: dict[str, JsonValue]
+    verifyByVariant: dict[str, VerifyReport]
+
+
+class ModelList(WireModel):
+    models: list[ModelWithVerifyState]
+
+
+class PipelineStage(WireModel):
+    id: StageId
+    label: str
+    status: StageStatus
+    message: str | None = None
+    durationMs: int | None = None
+
+
+class PipelineState(WireModel):
+    overallStatus: Literal["idle", "running", "ready", "blocked", "error"]
+    targetModelId: str | None = None
+    targetVariantId: str | None = None
+    stages: list[PipelineStage]
+
+
+class JobInput(DeploySelection):
+    taskId: str
+    params: dict[str, JsonValue]
+    backupToDrive: bool | None = None
+
+
+class GenerationJob(WireModel):
+    id: str
+    modelId: str
+    variantId: str
+    taskId: str
+    outputType: OutputType
+    status: Literal["queued", "running", "downloading_result", "completed", "failed", "cancelled"]
+    progress: float
+    stepLabel: str | None = None
+    etaSeconds: int | None = None
+    params: dict[str, JsonValue]
+    localOutputPath: str | None = None
+    driveBackupPath: str | None = None
+    errorMessage: str | None = None
+    createdAt: str
+
+
+class JobList(WireModel):
+    jobs: list[GenerationJob]
+
+
+class GalleryItem(WireModel):
+    id: str
+    modelId: str
+    modelName: str
+    variantId: str
+    taskId: str
+    recipeVersion: str
+    outputType: OutputType
+    localPath: str
+    driveBackedUp: bool
+    driveBackupPath: str | None = None
+    previewUrl: str | None = None
+    params: dict[str, JsonValue]
+    createdAt: str
+
+
+class Gallery(WireModel):
+    items: list[GalleryItem]
+
+
+class LogEntry(WireModel):
+    id: str
+    timestamp: str
+    level: LogLevel
+    source: str
+    message: str
+
+
+class LogEntries(WireModel):
+    entries: list[LogEntry]
+
+
+class UninstallSelection(VariantSelection):
+    scope: Literal["drive", "local", "both"]
+    cleanResidualsOnly: bool = False
+
+
+class UninstallResult(WireModel):
+    deletedFiles: int
+    freedBytes: int
+    verifyReport: VerifyReport
+    colabStatus: ColabStatus
+
+
+class MaintenanceSelection(WireModel):
+    action: Literal["clear_cache", "reset_config"]
+
+
+class MaintenanceResult(WireModel):
+    deletedFiles: int
+    freedBytes: int
+    config: AppConfig

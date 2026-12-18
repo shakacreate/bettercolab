@@ -1,0 +1,53 @@
+running 26 tests
+test api::tests::unexpected_service_data_does_not_leak_on_wire ... ok
+test api::tests::websocket_envelope_requires_timestamp_and_typed_fields ... ok
+test api::tests::nullable_and_uncontracted_inputs_fail_closed ... ok
+test api::tests::rejects_foreign_hosts_and_cross_origin_posts_and_upgrades ... ok
+test deploy::engine::tests::reject_artifacts_outside_session ... ok
+test deploy::install::tests::no_dependency_resolution_or_shell_injection ... ok
+test deploy::storage::tests::cannot_deploy_untrusted_download_source ... ok
+test deploy::storage::tests::strict_scan_and_file_containment ... ok
+test deploy::graph::tests::workflow_binds_data_without_interpreting_prompt ... ok
+test service::tests::ambiguous_remote_stats_never_pass ... ok
+test transport::auth::tests::rfc7636_vector_and_callback_state ... ok
+test transport::gateway::google_mock::throttled_preflight_does_not_retry_or_request_a_gpu ... ok
+test transport::gateway::tests::origin_and_wire_are_strict ... ok
+test transport::gateway::tests::provisioning_maps_tier_and_does_not_emit_extra_allocations ... ok
+test transport::journal::tests::interrupted_lease_is_exclusive_and_account_bound ... ok
+test transport::auth::tests::oauth_loopback_callback_does_not_echo_the_code ... ok
+test api::tests::method_table_follows_the_supplied_openapi_document ... ok
+test transport::tests::gpu_telemetry_converts_units_and_rejects_corruption ... ok
+test transport::gateway::google_mock::ambiguous_allocation_is_reconciled_by_nonce_without_second_post ... ok
+test transport::gateway::google_mock::relaunch_releases_only_same_account_same_nonce_without_reposting ... ok
+test transport::gateway::google_mock::local_http_credits_allocate_drive_and_release ... ok
+test deploy::engine::tests::comfy_loopback_prompt_returns_declared_artifact ... ok
+test transport::ssh::ssh_loopback::production_ssh_rejects_changed_host_and_unregistered_client ... ok
+test service::tests::reject_inconsistent_or_malformed_manifests ... ok
+test service::tests::restored_settings_and_template_fails_before_network ... ok
+test transport::ssh::ssh_loopback::production_ssh_exec_and_forward_on_ephemeral_peer ... ok
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+running 2 tests
+test tauri_preflight_is_method_specific_and_rejects_untrusted_writes ... ok
+test websocket_checks_origin_before_upgrade_and_closes_on_shutdown ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+running 12 tests
+test test_recipe_pins_commits ... ok
+test test_idle_watchdog_releases_instance ... ok
+test test_verify_blocks_missing_file ... ok
+test test_model_switch_unloads_vram_first ... ok
+test test_verify_blocks_one_byte_short ... ok
+test test_verify_passes_exact_bytes ... ok
+test test_no_ipynb_generation ... ok
+test test_job_downloads_to_local_dir ... ok
+test test_verify_blocks_part_residual ... ok
+test test_resume_only_downloads_missing ... ok
+test test_job_optional_drive_backup ... ok
+test test_ws_events_match_schema ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.20s
+running 3 tests
+test drop_requests_shutdown_even_with_websocket_alive ... ok
+test invalid_catalog_and_relative_state_fail_at_boot ... ok
+test local_port_is_exclusive_and_reusable_after_shutdown ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

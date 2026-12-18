@@ -1,0 +1,410 @@
+"""Loopback-only HTTP/WS entry point and exact BetterColab REST surface."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+from contextlib import asynccontextmanager
+from copy import deepcopy
+from inspect import isawaitable
+from pathlib import Path
+from typing import Any
+
+import anyio
+import uvicorn
+import yaml
+from fastapi import FastAPI, Response, WebSocket
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.websockets import WebSocketDisconnect
+
+from bettercolab_backend.config import ConfigStore, resolve_shared
+from bettercolab_backend.models import (
+    AppConfig, AppConfigPatch, AuthStatus, AuthLogin, ColabConnect, ColabStatus, DeploySelection, DriveConfirm,
+    Gallery, GenerationJob, Health, JobInput, JobList, LogEntries, ModelList, PipelineState,
+    VariantSelection, DownloadSelection, VerifyReport, UninstallSelection, UninstallResult, MaintenanceSelection, MaintenanceResult,
+)
+from bettercolab_backend.recipe_manager import RecipeManager, RecipeNotFound
+from bettercolab_backend.ws_hub import EventHub
+
+VERSION = "1.0.0"
+HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+_ORIGINS = (
+    "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost",
+    "http://localhost:5173", "http://127.0.0.1:5173",
+)
+
+
+class LocalOriginGuard:
+    """Refuse cross-origin simple POSTs and cross-origin WebSocket handshakes.
+
+    CORS alone does not prevent browsers from issuing a simple POST while hiding
+    its response. Local non-browser clients have no Origin header.
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] in {"http", "websocket"}:
+            headers = Headers(scope=scope)
+            origin = headers.get("origin")
+            host = headers.get("host")
+            if origin is not None and origin not in _ORIGINS and not (
+                origin == f"http://{host}" and (host or "").split(":")[0] in {"127.0.0.1", "localhost"}
+            ):
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                else:
+                    await Response(status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+async def _optional_call(value: Any, method: str, *args: Any) -> Any:
+    fn = getattr(value, method, None)
+    if fn is not None:
+        result = fn(*args)
+        return await result if isawaitable(result) else result
+    return None
+
+
+def create_app(
+    *,
+    state_dir: Path | str | None = None,
+    contracts_root: Path | str | None = None,
+    config: ConfigStore | None = None,
+    recipes: RecipeManager | None = None,
+    hub: EventHub | None = None,
+    auth: Any = None,
+    runtime: Any = None,
+    service: Any = None,
+    deployer: Any = None,
+    engine: Any = None,
+    jobs: Any = None,
+    catalog_path: Path | str | None = None,
+) -> FastAPI:
+    from bettercolab_backend.auth import ProviderError
+    from bettercolab_backend.deployer import GateError
+    from bettercolab_backend.service import MaintenanceConflict
+
+    state = Path(state_dir).expanduser() if state_dir is not None else Path.home() / ".bettercolab"
+    shared = resolve_shared(contracts_root)
+    config = config if config is not None else ConfigStore(state)
+    if recipes is not None and catalog_path is not None:
+        raise ValueError("provide an injected RecipeManager or one explicit catalog, not both")
+    if recipes is None:
+        selected_catalog = catalog_path if catalog_path is not None else os.environ.get("BETTERCOLAB_CATALOG_PATH") or None
+        recipes = RecipeManager(shared, state / "recipes", catalog_path=selected_catalog)
+    hub = hub if hub is not None else EventHub(shared)
+    if runtime is None or auth is None:
+        from bettercolab_backend.colab_runtime import make_runtime
+
+        default_auth, default_runtime = make_runtime(state, config, hub)
+        auth = auth if auth is not None else default_auth
+        runtime = runtime if runtime is not None else default_runtime
+    if service is None:
+        from bettercolab_backend.service import BetterColabService
+
+        service = BetterColabService(
+            runtime, config, recipes, hub, auth=auth, deployer=deployer, engine=engine, jobs=jobs,
+        )
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        for name, reason in recipes.rejected:
+            await hub.log("WARN", "recipes", f"已隔离 {name}: {reason}")
+        try:
+            await _optional_call(runtime, "start")
+            await _optional_call(service, "start_up")
+            yield
+        finally:
+            try:
+                await _optional_call(service, "shutdown")
+            finally:
+                await _optional_call(runtime, "stop")
+
+    app = FastAPI(
+        title="BetterColab Local Backend API", version=VERSION,
+        openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False, lifespan=lifespan,
+    )
+    app.add_middleware(LocalOriginGuard)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"], www_redirect=False)
+    app.add_middleware(
+        CORSMiddleware, allow_origins=list(_ORIGINS),
+        allow_methods=["GET", "POST", "PATCH"], allow_headers=["Content-Type"],
+    )
+    for name, value in {
+        "config": config, "recipes": recipes, "hub": hub, "auth": auth, "runtime": runtime,
+        "service": service, "deployer": getattr(service, "deployer", deployer), "jobs": getattr(service, "jobs", jobs),
+    }.items():
+        setattr(app.state, name, value)
+
+    openapi_doc = yaml.safe_load((shared / "schemas" / "openapi.yaml").read_text(encoding="utf-8"))
+    app.openapi = lambda: deepcopy(openapi_doc)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def handle_http_error(_request, exc: StarletteHTTPException) -> Response:
+        return Response(status_code=exc.status_code, headers=exc.headers)
+
+    @app.exception_handler(GateError)
+    async def handle_gate_error(_request, exc: GateError) -> JSONResponse:
+        report = VerifyReport.model_validate(exc.report)
+        return JSONResponse(status_code=409, content=report.model_dump(mode="json", exclude_none=True))
+
+    @app.exception_handler(MaintenanceConflict)
+    async def handle_conflict(_request, exc: MaintenanceConflict) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(ProviderError)
+    async def handle_provider_error(_request, exc: ProviderError) -> JSONResponse:
+        from bettercolab_backend.ws_hub import sanitize_log
+        message = sanitize_log(str(exc))
+        await hub.log("ERROR", "google", message)
+        return JSONResponse(status_code=503, content={"detail":message})
+
+    @app.exception_handler(RecipeNotFound)
+    async def handle_recipe_not_found(_request, exc: RecipeNotFound) -> Response:
+        await hub.log("WARN", "recipes", str(exc))
+        return Response(status_code=404)
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(_request, exc: RequestValidationError) -> Response:
+        # Log fields and reason, never raw submitted data.
+        reasons = ", ".join(
+            f"{'.'.join(str(part) for part in item['loc'])}: {item['type']}" for item in exc.errors()
+        )
+        await hub.log("WARN", "api", f"Invalid request: {reasons}")
+        return Response(status_code=422)
+
+    @app.exception_handler(ValueError)
+    async def handle_value_error(_request, exc: ValueError) -> JSONResponse:
+        from bettercolab_backend.ws_hub import sanitize_log
+        message = sanitize_log(str(exc))
+        await hub.log("WARN", "api", message)
+        return JSONResponse(status_code=400, content={"detail": message})
+
+    @app.exception_handler(RuntimeError)
+    async def handle_runtime_error(_request, exc: RuntimeError) -> JSONResponse:
+        from bettercolab_backend.ws_hub import sanitize_log
+        message = sanitize_log(str(exc))
+        await hub.log("ERROR", "backend", message)
+        return JSONResponse(status_code=503, content={"detail": message})
+
+    @app.get("/api/v1/health", response_model=Health, response_model_exclude_none=True)
+    async def health():
+        flag = getattr(runtime, "cli_ready", False)
+        flag = flag() if callable(flag) else flag
+        return Health(status="ok", version=VERSION, cliReady=bool(await flag if isawaitable(flag) else flag))
+
+    @app.get("/api/v1/auth/status", response_model=AuthStatus, response_model_exclude_none=True)
+    async def auth_status():
+        return await auth.status()
+
+    async def reset_account_metrics(*, refresh: bool) -> None:
+        # Runtime metrics and the provider TTL cache belong to the same Google
+        # account. Invalidate both before returning to the connected UI.
+        if callable(getattr(runtime, "reset_account_cache", None)):
+            await runtime.reset_account_cache(refresh=refresh)
+        else:
+            await _optional_call(getattr(runtime, "provider", None), "clear_account_cache")
+
+    @app.post("/api/v1/auth/login", response_model=AuthStatus, response_model_exclude_none=True)
+    async def auth_login(payload: AuthLogin | None = None):
+        if payload is not None and payload.method != "auto":
+            s = await runtime.status()
+            if (s.state if isinstance(s, ColabStatus) else s["state"]) != "disconnected":
+                raise MaintenanceConflict("请先断开当前 Colab 实例，再切换授权方式。")
+        result = await auth.login(payload.method) if payload is not None else await auth.login()
+        await reset_account_metrics(refresh=result.authenticated if isinstance(result, AuthStatus)
+                                    else result["authenticated"])
+        return result
+
+    @app.post("/api/v1/auth/cancel", response_model=AuthStatus, response_model_exclude_none=True)
+    async def auth_cancel():
+        return await auth.cancel()
+
+    @app.post("/api/v1/auth/logout", response_class=Response)
+    async def auth_logout():
+        current = await runtime.status()
+        if (current.state if isinstance(current, ColabStatus) else current["state"]) != "disconnected":
+            await runtime.disconnect()
+        try:
+            await auth.logout()
+        finally:
+            # Even a locked OS keyring must not leave the old balance on screen.
+            await reset_account_metrics(refresh=False)
+        return Response(status_code=200)
+
+    @app.get("/api/v1/config", response_model=AppConfig, response_model_exclude_none=True)
+    def get_config():
+        return config.get()
+
+    @app.patch("/api/v1/config", response_model=AppConfig, response_model_exclude_none=True)
+    async def patch_config(payload: AppConfigPatch):
+        updater = getattr(service, "patch_config", None)
+        if callable(updater):
+            return await updater(payload)
+        return await asyncio.to_thread(config.patch, payload)
+
+    @app.post("/api/v1/config/maintenance", response_model=MaintenanceResult, response_model_exclude_none=True)
+    async def maintenance(payload: MaintenanceSelection):
+        try:
+            return await service.maintenance(payload.action)
+        except ValueError as exc:
+            raise MaintenanceConflict(str(exc)) from None
+
+    @app.get("/api/v1/colab/status", response_model=ColabStatus, response_model_exclude_none=True)
+    async def colab_status():
+        return await runtime.status()
+
+    @app.post("/api/v1/colab/connect", response_model=ColabStatus, response_model_exclude_none=True)
+    async def colab_connect(payload: ColabConnect):
+        if payload.manualDrive:
+            return await runtime.connect(payload.gpuTier, payload.highMem, manual_drive=True)
+        return await runtime.connect(payload.gpuTier, payload.highMem)
+
+    @app.post("/api/v1/colab/drive-confirm", status_code=204, response_class=Response)
+    async def drive_confirm(payload: DriveConfirm):
+        accepted = await _optional_call(runtime, "confirm_drive", payload.promptId)
+        return Response(status_code=204 if accepted else 409)
+
+    @app.post("/api/v1/colab/disconnect", response_model=ColabStatus, response_model_exclude_none=True)
+    async def colab_disconnect():
+        return await runtime.disconnect()
+
+    @app.get("/api/v1/models", response_model=ModelList, response_model_exclude_none=True)
+    async def model_list():
+        return {"models": [
+            {"manifest": manifest, "verifyByVariant": service.cached_verifications(manifest["id"])}
+            for manifest in recipes.list_manifests()
+        ]}
+
+    @app.post("/api/v1/models/{modelId}/verify", response_model=VerifyReport, response_model_exclude_none=True)
+    async def model_verify(modelId: str, payload: VariantSelection):
+        return await service.verify(modelId, payload.variantId)
+
+    @app.post("/api/v1/models/{modelId}/download", status_code=202, response_class=Response)
+    async def model_download(modelId: str, payload: DownloadSelection):
+        await service.download(modelId, payload.variantId, resume=False, backup_local=payload.backupLocal)
+        return Response(status_code=202)
+
+    @app.post("/api/v1/models/{modelId}/resume-missing", status_code=202, response_class=Response)
+    async def model_resume(modelId: str, payload: DownloadSelection):
+        await service.download(modelId, payload.variantId, resume=True, backup_local=payload.backupLocal)
+        return Response(status_code=202)
+
+    @app.post("/api/v1/models/{modelId}/uninstall", response_model=UninstallResult, response_model_exclude_none=True)
+    async def model_uninstall(modelId: str, payload: UninstallSelection):
+        try:
+            return await service.uninstall(modelId, payload)
+        except ValueError as exc:
+            raise MaintenanceConflict(str(exc)) from None
+
+    @app.post("/api/v1/models/{modelId}/switch", response_class=Response, responses={409: {"model": VerifyReport}})
+    async def model_switch(modelId: str, payload: VariantSelection):
+        result = await service.switch(modelId, payload.variantId)
+        return _action_response(result, 200)
+
+    @app.post("/api/v1/deploy/start", status_code=202, response_class=Response, responses={409: {"model": VerifyReport}})
+    async def deploy_start(payload: DeploySelection):
+        result = await service.start(payload.modelId, payload.variantId)
+        return _action_response(result, 202)
+
+    @app.get("/api/v1/deploy/status", response_model=PipelineState, response_model_exclude_none=True)
+    async def deploy_status():
+        return service.status()
+
+    @app.get("/api/v1/jobs", response_model=JobList, response_model_exclude_none=True)
+    async def job_list():
+        return {"jobs": service.list_jobs()}
+
+    @app.post("/api/v1/jobs", status_code=202, response_model=GenerationJob, response_model_exclude_none=True)
+    async def job_submit(payload: JobInput):
+        return await service.submit(
+            payload.modelId, payload.variantId, payload.taskId, payload.params, payload.backupToDrive,
+        )
+
+    @app.post("/api/v1/jobs/{jobId}/cancel", response_class=Response)
+    async def job_cancel(jobId: str):
+        try:
+            await service.cancel(jobId)
+        except KeyError:
+            await hub.log("WARN", "jobs", "Unknown job")
+            return Response(status_code=404)
+        return Response(status_code=200)
+
+    @app.get("/api/v1/gallery", response_model=Gallery, response_model_exclude_none=True)
+    def gallery():
+        return {"items": service.gallery()}
+
+    @app.get("/api/v1/logs", response_model=LogEntries, response_model_exclude_none=True)
+    async def logs(limit: int = 200):
+        return {"entries": hub.logs(limit)}
+
+    @app.websocket("/ws/events")
+    async def events(websocket: WebSocket) -> None:
+        async with hub.subscribe() as queue:
+            await websocket.accept()
+
+            async def receive() -> None:
+                while True:
+                    raw = await websocket.receive()
+                    if raw["type"] == "websocket.disconnect":
+                        return
+                    # Explicit UI keepalive (same loopback origin guard as REST).
+                    if raw.get("text") == "heartbeat":
+                        await _optional_call(runtime, "touch")
+
+            async def transmit() -> None:
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        await websocket.close(code=1013)
+                        return
+                    await websocket.send_json(item)
+
+            # The ASGI server can cancel a connection at the same instant one
+            # half receives disconnect. Use a single structured cancellation
+            # scope so sibling shutdown never leaks a second CancelledError.
+            async with anyio.create_task_group() as group:
+                async def run_half(fn):
+                    try:
+                        await fn()
+                    except WebSocketDisconnect:
+                        pass
+                    finally:
+                        group.cancel_scope.cancel()
+
+                group.start_soon(run_half, receive)
+                group.start_soon(run_half, transmit)
+
+    return app
+
+
+def _action_response(result: Any, success_code: int) -> Response:
+    if isinstance(result, VerifyReport) and not result.passed:
+        return JSONResponse(status_code=409, content=result.model_dump(mode="json", exclude_none=True))
+    if isinstance(result, dict) and result.get("passed") is False:
+        report = VerifyReport.model_validate(result)
+        return JSONResponse(status_code=409, content=report.model_dump(mode="json", exclude_none=True))
+    return Response(status_code=success_code)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="BetterColab desktop sidecar (loopback only)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    args = parser.parse_args(argv)
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
+    uvicorn.run(create_app(), host=HOST, port=args.port, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,28 @@
+# Python 后端构建与虚拟环境产物
+apps/backend/.venv/
+apps/backend/build/
+apps/backend/dist/
+apps/backend/*.spec
+**/__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 前端与 Tauri 编译产物
+apps/desktop/node_modules/
+apps/desktop/dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/binaries/*.exe
+
+# 临时文件与本地导出压缩包
+BetterColab-Backend-Contract.zip
+BetterColab-Rust-Core-Contract.zip
+BetterColab-Rust-Core.zip
+BetterColab-Portable-win-x64.zip
+ColabDock.ipynb
+ColabDock_*.zip
+crates/bettercolab-core/target/
+apps/desktop/src-tauri/gen/
+.tmp_*
+.DS_Store
+Thumbs.db

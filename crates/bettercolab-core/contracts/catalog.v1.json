@@ -1,0 +1,1346 @@
+{
+  "catalogVersion": "1.0.0",
+  "updatedAt": "2026-12-17T00:00:00Z",
+  "models": [
+    {
+      "id": "minimax-h3",
+      "recipeStatus": "template_needs_pin",
+      "name": "MiniMax H3",
+      "vendor": "MiniMax-AI",
+      "license": "MiniMax H3 Community License Agreement",
+      "modality": "video",
+      "summary": "音画同步电影级视频生成，支持文生视频、图生视频、首尾帧过渡与角色参考",
+      "recommendedFor": [
+        "音画同步视频",
+        "首尾帧电影过渡",
+        "角色一致性长镜头"
+      ],
+      "recipeVersion": "2026.12.17-metadata.1",
+      "pinnedEnv": {
+        "engine": "comfyui",
+        "repoUrl": "https://github.com/Comfy-Org/ComfyUI",
+        "engineCommit": "d54bc8caa78b93b53f1c04a6e807331fa6d2922d",
+        "customNodes": [],
+        "pythonPackages": [
+          "aiohappyeyeballs==2.7.1",
+          "aiohttp==3.14.5",
+          "aiosignal==1.4.0",
+          "alembic==1.20.1",
+          "annotated-doc==0.0.7",
+          "annotated-types==0.8.0",
+          "anyio==4.16.0",
+          "attrs==26.1.0",
+          "av==19.1.0",
+          "blake3==1.0.12",
+          "certifi==2026.11.20",
+          "charset-normalizer==3.5.3",
+          "click==8.5.1",
+          "comfy-aimdo==0.6.2",
+          "comfy-angle==0.1.1",
+          "comfy-kitchen==0.2.44",
+          "comfyui-embedded-docs==0.5.20",
+          "comfyui-frontend-package==1.62.3",
+          "comfyui-workflow-templates==0.11.139",
+          "comfyui-workflow-templates-core==0.3.428",
+          "comfyui-workflow-templates-json==0.1.163",
+          "comfyui-workflow-templates-media-api==0.3.84",
+          "comfyui-workflow-templates-media-assets-01==0.1.48",
+          "comfyui-workflow-templates-media-assets-02==0.1.36",
+          "comfyui-workflow-templates-media-assets-03==0.1.19",
+          "comfyui-workflow-templates-media-image==0.3.160",
+          "comfyui-workflow-templates-media-other==0.3.229",
+          "comfyui-workflow-templates-media-video==0.3.101",
+          "einops==0.8.2",
+          "filelock==4.6.1",
+          "frozenlist==1.8.0",
+          "fsspec==2026.9.0",
+          "h11==0.16.0",
+          "hf-xet==1.8.2",
+          "httpcore2==2.18.1",
+          "httpx2==2.18.1",
+          "huggingface-hub==2.8.0",
+          "idna==3.22",
+          "jinja2==3.1.6",
+          "kernels==0.19.3",
+          "kornia==0.9.2",
+          "kornia-rs==0.2.0",
+          "mako==1.4.3",
+          "markdown-it-py==4.4.0",
+          "markupsafe==3.0.4",
+          "mdurl==0.1.2",
+          "mpmath==1.3.0",
+          "multidict==7.3.0",
+          "networkx==3.7",
+          "numpy==2.5.5",
+          "nvidia-cublas==13.0.0.19",
+          "nvidia-cuda-cupti==13.0.48",
+          "nvidia-cuda-nvrtc==13.0.48",
+          "nvidia-cuda-runtime==13.0.48",
+          "nvidia-cudnn-cu13==9.13.0.50",
+          "nvidia-cufft==12.0.0.15",
+          "nvidia-cufile==1.15.0.42",
+          "nvidia-curand==10.4.0.35",
+          "nvidia-cusolver==12.0.3.29",
+          "nvidia-cusparse==12.6.2.49",
+          "nvidia-cusparselt-cu13==0.8.0",
+          "nvidia-nccl-cu13==2.27.7",
+          "nvidia-nvjitlink==13.0.39",
+          "nvidia-nvshmem-cu13==3.3.24",
+          "nvidia-nvtx==13.0.39",
+          "packaging==26.4",
+          "pillow==13.0.0",
+          "propcache==0.5.4",
+          "psutil==7.2.2",
+          "pydantic==2.14.4",
+          "pydantic-core==2.50.5",
+          "pydantic-settings==2.16.4",
+          "pygments==2.21.0",
+          "pyopengl==4.0.0",
+          "python-dotenv==1.2.4",
+          "pyyaml==6.0.5",
+          "regex==2026.12.10",
+          "requests==2.34.2",
+          "rich==15.0.0",
+          "safetensors==0.8.0",
+          "scipy==1.18.1",
+          "sentencepiece==0.2.3",
+          "setuptools==84.2.1",
+          "shellingham==1.5.4",
+          "simpleeval==1.0.8",
+          "spandrel==0.4.2",
+          "sqlalchemy==2.1.10",
+          "sympy==1.14.0",
+          "tokenizers==0.23.3",
+          "tomlkit==0.15.3",
+          "torch==2.9.1+cu130",
+          "torchaudio==2.9.1+cu130",
+          "torchsde==0.2.6",
+          "torchvision==0.24.1+cu130",
+          "tqdm==4.70.2",
+          "trampoline==0.1.2",
+          "transformers==5.27.1",
+          "triton==3.5.1",
+          "truststore==0.10.5",
+          "typer==0.29.4",
+          "typing-extensions==4.16.0",
+          "typing-inspection==0.4.5",
+          "urllib3==2.8.1",
+          "yarl==1.25.1"
+        ]
+      },
+      "variants": [
+        {
+          "id": "int8",
+          "label": "剪枝 INT8 ConvRot",
+          "quantization": "INT8",
+          "minVramGb": 22,
+          "recommendedGpus": [
+            "L4",
+            "A100_40G",
+            "A100_80G",
+            "H100",
+            "G4"
+          ],
+          "totalSizeBytes": 64956607775,
+          "files": [
+            {
+              "id": "h3-fl2va",
+              "filename": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+              "driveRelativePath": "minimax-h3/int8/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+              "sizeBytes": 20970379616,
+              "sha256": "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a",
+              "role": "diffusion_model"
+            },
+            {
+              "id": "h3-ref2va",
+              "filename": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+              "driveRelativePath": "minimax-h3/int8/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+              "sizeBytes": 20970379616,
+              "sha256": "9255f52b6677845ad238f20dfaafa94727053694127ab7f255c048f0f9365779",
+              "role": "diffusion_model"
+            },
+            {
+              "id": "h3-qwen",
+              "filename": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+              "driveRelativePath": "minimax-h3/int8/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+              "sizeBytes": 15687142551,
+              "sha256": "35a88d51044231fe332301d7a62aa81e3f2cba62febeb446e2c1e3e0ef76f2c6",
+              "role": "text_encoder"
+            },
+            {
+              "id": "h3-video-vae",
+              "filename": "minimax_h3_video_vae_int8_convrot.safetensors",
+              "driveRelativePath": "minimax-h3/int8/minimax_h3_video_vae_int8_convrot.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+              "sizeBytes": 2811065184,
+              "sha256": "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e",
+              "role": "vae"
+            },
+            {
+              "id": "h3-audio-vae",
+              "filename": "minimax_h3_audio_vae_fp32.safetensors",
+              "driveRelativePath": "minimax-h3/int8/minimax_h3_audio_vae_fp32.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/vae/minimax_h3_audio_vae_fp32.safetensors",
+              "sizeBytes": 605254808,
+              "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48",
+              "role": "vae"
+            },
+            {
+              "id": "h3-fl2v-turbo",
+              "filename": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+              "driveRelativePath": "minimax-h3/int8/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+              "sizeBytes": 1956193000,
+              "sha256": "2339acdf19bfe123f46b971ea35d367a84adb85de43627e1eceafa5a5b2b111e",
+              "role": "lora"
+            },
+            {
+              "id": "h3-ref2v-turbo",
+              "filename": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+              "driveRelativePath": "minimax-h3/int8/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+              "sizeBytes": 1956193000,
+              "sha256": "5b9ab5ade15d0775676d01a907268a69a1468dc6033b3b0d3ded5502f3ebb84c",
+              "role": "lora"
+            }
+          ]
+        },
+        {
+          "id": "fp8",
+          "label": "剪枝 FP8 Scaled",
+          "quantization": "FP8",
+          "minVramGb": 36,
+          "recommendedGpus": [
+            "A100_40G",
+            "A100_80G",
+            "H100",
+            "G4"
+          ],
+          "totalSizeBytes": 64932259759,
+          "files": [
+            {
+              "id": "h3-fl2va",
+              "filename": "minimax_h3_fl2va_pruned_fp8_scaled.safetensors",
+              "driveRelativePath": "minimax-h3/fp8/minimax_h3_fl2va_pruned_fp8_scaled.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/diffusion_models/minimax_h3_fl2va_pruned_fp8_scaled.safetensors",
+              "sizeBytes": 20958205608,
+              "sha256": "12944c1f7791637e7de12208aef04da82bd26b95271b1b47d817364315ade993",
+              "role": "diffusion_model"
+            },
+            {
+              "id": "h3-ref2va",
+              "filename": "minimax_h3_ref2va_pruned_fp8_scaled.safetensors",
+              "driveRelativePath": "minimax-h3/fp8/minimax_h3_ref2va_pruned_fp8_scaled.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/diffusion_models/minimax_h3_ref2va_pruned_fp8_scaled.safetensors",
+              "sizeBytes": 20958205608,
+              "sha256": "f86f2f79ebd2d76eb8eeb46091e83982e6ff51d255747e7b16e92834b392b8e9",
+              "role": "diffusion_model"
+            },
+            {
+              "id": "h3-qwen",
+              "filename": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+              "driveRelativePath": "minimax-h3/fp8/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+              "sizeBytes": 15687142551,
+              "sha256": "35a88d51044231fe332301d7a62aa81e3f2cba62febeb446e2c1e3e0ef76f2c6",
+              "role": "text_encoder"
+            },
+            {
+              "id": "h3-video-vae",
+              "filename": "minimax_h3_video_vae_int8_convrot.safetensors",
+              "driveRelativePath": "minimax-h3/fp8/minimax_h3_video_vae_int8_convrot.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/vae/minimax_h3_video_vae_int8_convrot.safetensors",
+              "sizeBytes": 2811065184,
+              "sha256": "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e",
+              "role": "vae"
+            },
+            {
+              "id": "h3-audio-vae",
+              "filename": "minimax_h3_audio_vae_fp32.safetensors",
+              "driveRelativePath": "minimax-h3/fp8/minimax_h3_audio_vae_fp32.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/vae/minimax_h3_audio_vae_fp32.safetensors",
+              "sizeBytes": 605254808,
+              "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48",
+              "role": "vae"
+            },
+            {
+              "id": "h3-fl2v-turbo",
+              "filename": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+              "driveRelativePath": "minimax-h3/fp8/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+              "sizeBytes": 1956193000,
+              "sha256": "2339acdf19bfe123f46b971ea35d367a84adb85de43627e1eceafa5a5b2b111e",
+              "role": "lora"
+            },
+            {
+              "id": "h3-ref2v-turbo",
+              "filename": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+              "driveRelativePath": "minimax-h3/fp8/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+              "sizeBytes": 1956193000,
+              "sha256": "5b9ab5ade15d0775676d01a907268a69a1468dc6033b3b0d3ded5502f3ebb84c",
+              "role": "lora"
+            }
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t2v",
+          "label": "文生视频",
+          "description": "输入画面与音效/台词描述，直接生成音画同步视频",
+          "outputType": "video",
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "画面与声音提示词",
+              "type": "textarea",
+              "required": true,
+              "placeholder": "例如：雨夜霓虹东京街头，一位身穿透明雨衣的女孩转身微笑，镜头缓缓推进，伴随轻柔雨声与远方电车驶过的环境音...",
+              "defaultValue": "黄昏海边悬崖灯塔，海浪拍打礁石，摄影机缓慢环绕航拍，伴随着海风声与深沉大提琴配乐，电影级光影质感"
+            },
+            {
+              "key": "negativePrompt",
+              "label": "负向排除词",
+              "type": "text",
+              "defaultValue": "模糊, 闪烁, 画面撕裂, 水印, 畸形手指"
+            },
+            {
+              "key": "resolution",
+              "label": "输出分辨率",
+              "type": "select",
+              "defaultValue": "1280x720",
+              "options": [
+                { "label": "720p 横屏 (1280×720)", "value": "1280x720" },
+                { "label": "720p 竖屏 (720×1280)", "value": "720x1280" },
+                { "label": "540p 快速预览 (960×540)", "value": "960x540" }
+              ]
+            },
+            {
+              "key": "durationSec",
+              "label": "视频时长 (秒)",
+              "type": "slider",
+              "min": 3,
+              "max": 10,
+              "step": 1,
+              "defaultValue": 5
+            },
+            {
+              "key": "steps",
+              "label": "采样步数",
+              "type": "slider",
+              "min": 15,
+              "max": 50,
+              "step": 1,
+              "defaultValue": 28
+            },
+            {
+              "key": "withAudio",
+              "label": "原生立体声音效生成",
+              "type": "switch",
+              "defaultValue": true
+            },
+            {
+              "key": "seed",
+              "label": "随机种子 (-1 为随机)",
+              "type": "number",
+              "defaultValue": -1
+            }
+          ],
+          "gpuPresets": {
+            "L4": { "resolution": "960x540", "durationSec": 4, "steps": 22 },
+            "A100_40G": { "resolution": "1280x720", "durationSec": 6, "steps": 28 },
+            "A100_80G": { "resolution": "1280x720", "durationSec": 8, "steps": 32 },
+            "H100": { "resolution": "1280x720", "durationSec": 10, "steps": 36 },
+            "G4": { "resolution": "1280x720", "durationSec": 10, "steps": 36 }
+          }
+        },
+        {
+          "id": "i2v",
+          "label": "图生视频",
+          "description": "上传一张参考首帧，让静态画面自然动起来",
+          "outputType": "video",
+          "inputs": [
+            {
+              "key": "firstFrame",
+              "label": "起始首帧图片",
+              "type": "image",
+              "required": true,
+              "helpText": "支持 PNG / JPG / WEBP，建议分辨率与目标比例一致"
+            },
+            {
+              "key": "prompt",
+              "label": "动作与运镜描述",
+              "type": "textarea",
+              "required": true,
+              "placeholder": "描述主体如何运动、镜头如何推拉摇移以及伴随的声音...",
+              "defaultValue": "镜头缓慢向前推进，风吹动发丝与衣角，人物自然眨眼并微微抬头"
+            },
+            {
+              "key": "resolution",
+              "label": "输出分辨率",
+              "type": "select",
+              "defaultValue": "1280x720",
+              "options": [
+                { "label": "720p 横屏 (1280×720)", "value": "1280x720" },
+                { "label": "540p 快速预览 (960×540)", "value": "960x540" }
+              ]
+            },
+            {
+              "key": "durationSec",
+              "label": "视频时长 (秒)",
+              "type": "slider",
+              "min": 3,
+              "max": 8,
+              "step": 1,
+              "defaultValue": 5
+            },
+            {
+              "key": "withAudio",
+              "label": "原生立体声音效生成",
+              "type": "switch",
+              "defaultValue": true
+            }
+          ],
+          "gpuPresets": {
+            "L4": { "resolution": "960x540", "durationSec": 4 },
+            "A100_40G": { "resolution": "1280x720", "durationSec": 5 },
+            "H100": { "resolution": "1280x720", "durationSec": 8 }
+          }
+        },
+        {
+          "id": "flf2v",
+          "label": "首尾帧过渡",
+          "description": "指定第一帧和最后一帧，生成丝滑可控的转场镜头",
+          "outputType": "video",
+          "inputs": [
+            { "key": "firstFrame", "label": "起始首帧", "type": "image", "required": true },
+            { "key": "lastFrame", "label": "结束尾帧", "type": "image", "required": true },
+            {
+              "key": "prompt",
+              "label": "过渡过程描述",
+              "type": "textarea",
+              "required": true,
+              "defaultValue": "光线由白天柔和渐变至霓虹夜晚，镜头平滑拉远完成时空转场"
+            },
+            {
+              "key": "durationSec",
+              "label": "视频时长 (秒)",
+              "type": "slider",
+              "min": 3,
+              "max": 8,
+              "step": 1,
+              "defaultValue": 5
+            }
+          ],
+          "gpuPresets": {
+            "L4": { "durationSec": 4 },
+            "A100_40G": { "durationSec": 5 },
+            "H100": { "durationSec": 8 }
+          }
+        },
+        {
+          "id": "ref2v",
+          "label": "角色参考",
+          "description": "固定角色外观特征，在不同新场景中保持人物一致",
+          "outputType": "video",
+          "inputs": [
+            { "key": "refImage", "label": "角色正面参考图", "type": "image", "required": true },
+            {
+              "key": "prompt",
+              "label": "新场景与动作描述",
+              "type": "textarea",
+              "required": true,
+              "defaultValue": "参考图中的角色坐在复古咖啡馆窗边，端起热拿铁轻轻吹气，窗外细雨绵绵"
+            },
+            {
+              "key": "durationSec",
+              "label": "视频时长 (秒)",
+              "type": "slider",
+              "min": 3,
+              "max": 8,
+              "step": 1,
+              "defaultValue": 5
+            }
+          ],
+          "gpuPresets": {
+            "L4": { "durationSec": 4 },
+            "A100_40G": { "durationSec": 5 }
+          }
+        }
+      ]
+    },
+    {
+      "id": "wan-2.1",
+      "recipeStatus": "template_needs_pin",
+      "name": "Wan 2.1",
+      "vendor": "Alibaba Tongyi",
+      "license": "Apache-2.0",
+      "modality": "video",
+      "summary": "轻量高性价比开源视频模型，低显存显卡（T4 / L4）也能快速稳定出片",
+      "recommendedFor": [
+        "T4/L4 低显存出视频",
+        "快速草稿验证"
+      ],
+      "recipeVersion": "2026.12.17-metadata.1",
+      "pinnedEnv": {
+        "engine": "comfyui",
+        "repoUrl": "https://github.com/Comfy-Org/ComfyUI",
+        "engineCommit": "d54bc8caa78b93b53f1c04a6e807331fa6d2922d",
+        "customNodes": [],
+        "pythonPackages": [
+          "aiohappyeyeballs==2.7.1",
+          "aiohttp==3.14.5",
+          "aiosignal==1.4.0",
+          "alembic==1.20.1",
+          "annotated-doc==0.0.7",
+          "annotated-types==0.8.0",
+          "anyio==4.16.0",
+          "attrs==26.1.0",
+          "av==19.1.0",
+          "blake3==1.0.12",
+          "certifi==2026.11.20",
+          "charset-normalizer==3.5.3",
+          "click==8.5.1",
+          "comfy-aimdo==0.6.2",
+          "comfy-angle==0.1.1",
+          "comfy-kitchen==0.2.44",
+          "comfyui-embedded-docs==0.5.20",
+          "comfyui-frontend-package==1.62.3",
+          "comfyui-workflow-templates==0.11.139",
+          "comfyui-workflow-templates-core==0.3.428",
+          "comfyui-workflow-templates-json==0.1.163",
+          "comfyui-workflow-templates-media-api==0.3.84",
+          "comfyui-workflow-templates-media-assets-01==0.1.48",
+          "comfyui-workflow-templates-media-assets-02==0.1.36",
+          "comfyui-workflow-templates-media-assets-03==0.1.19",
+          "comfyui-workflow-templates-media-image==0.3.160",
+          "comfyui-workflow-templates-media-other==0.3.229",
+          "comfyui-workflow-templates-media-video==0.3.101",
+          "einops==0.8.2",
+          "filelock==4.6.1",
+          "frozenlist==1.8.0",
+          "fsspec==2026.9.0",
+          "h11==0.16.0",
+          "hf-xet==1.8.2",
+          "httpcore2==2.18.1",
+          "httpx2==2.18.1",
+          "huggingface-hub==2.8.0",
+          "idna==3.22",
+          "jinja2==3.1.6",
+          "kernels==0.19.3",
+          "kornia==0.9.2",
+          "kornia-rs==0.2.0",
+          "mako==1.4.3",
+          "markdown-it-py==4.4.0",
+          "markupsafe==3.0.4",
+          "mdurl==0.1.2",
+          "mpmath==1.3.0",
+          "multidict==7.3.0",
+          "networkx==3.7",
+          "numpy==2.5.5",
+          "nvidia-cublas==13.0.0.19",
+          "nvidia-cuda-cupti==13.0.48",
+          "nvidia-cuda-nvrtc==13.0.48",
+          "nvidia-cuda-runtime==13.0.48",
+          "nvidia-cudnn-cu13==9.13.0.50",
+          "nvidia-cufft==12.0.0.15",
+          "nvidia-cufile==1.15.0.42",
+          "nvidia-curand==10.4.0.35",
+          "nvidia-cusolver==12.0.3.29",
+          "nvidia-cusparse==12.6.2.49",
+          "nvidia-cusparselt-cu13==0.8.0",
+          "nvidia-nccl-cu13==2.27.7",
+          "nvidia-nvjitlink==13.0.39",
+          "nvidia-nvshmem-cu13==3.3.24",
+          "nvidia-nvtx==13.0.39",
+          "packaging==26.4",
+          "pillow==13.0.0",
+          "propcache==0.5.4",
+          "psutil==7.2.2",
+          "pydantic==2.14.4",
+          "pydantic-core==2.50.5",
+          "pydantic-settings==2.16.4",
+          "pygments==2.21.0",
+          "pyopengl==4.0.0",
+          "python-dotenv==1.2.4",
+          "pyyaml==6.0.5",
+          "regex==2026.12.10",
+          "requests==2.34.2",
+          "rich==15.0.0",
+          "safetensors==0.8.0",
+          "scipy==1.18.1",
+          "sentencepiece==0.2.3",
+          "setuptools==84.2.1",
+          "shellingham==1.5.4",
+          "simpleeval==1.0.8",
+          "spandrel==0.4.2",
+          "sqlalchemy==2.1.10",
+          "sympy==1.14.0",
+          "tokenizers==0.23.3",
+          "tomlkit==0.15.3",
+          "torch==2.9.1+cu130",
+          "torchaudio==2.9.1+cu130",
+          "torchsde==0.2.6",
+          "torchvision==0.24.1+cu130",
+          "tqdm==4.70.2",
+          "trampoline==0.1.2",
+          "transformers==5.27.1",
+          "triton==3.5.1",
+          "truststore==0.10.5",
+          "typer==0.29.4",
+          "typing-extensions==4.16.0",
+          "typing-inspection==0.4.5",
+          "urllib3==2.8.1",
+          "yarl==1.25.1"
+        ]
+      },
+      "variants": [
+        {
+          "id": "1.3b-bf16",
+          "label": "1.3B BF16",
+          "quantization": "BF16",
+          "minVramGb": 10,
+          "recommendedGpus": [
+            "T4",
+            "L4",
+            "A100_40G",
+            "A100_80G"
+          ],
+          "totalSizeBytes": 9827826743,
+          "files": [
+            {
+              "id": "wan-unet",
+              "filename": "wan2.1_t2v_1.3B_bf16.safetensors",
+              "driveRelativePath": "wan-2.1/1.3b-bf16/wan2.1_t2v_1.3B_bf16.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/diffusion_models/wan2.1_t2v_1.3B_bf16.safetensors",
+              "sizeBytes": 2838104528,
+              "sha256": "6f999b0d6cb9a72b3d98ac386ed96f57f8cecae13994a69232514ea4974ad5fd",
+              "role": "diffusion_model"
+            },
+            {
+              "id": "wan-t5",
+              "filename": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "driveRelativePath": "wan-2.1/1.3b-bf16/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "sizeBytes": 6735906897,
+              "sha256": "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68",
+              "role": "text_encoder"
+            },
+            {
+              "id": "wan-vae",
+              "filename": "wan_2.1_vae.safetensors",
+              "driveRelativePath": "wan-2.1/1.3b-bf16/wan_2.1_vae.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/vae/wan_2.1_vae.safetensors",
+              "sizeBytes": 253815318,
+              "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b",
+              "role": "vae"
+            }
+          ]
+        },
+        {
+          "id": "14b-fp8",
+          "label": "14B FP8",
+          "quantization": "FP8",
+          "minVramGb": 22,
+          "recommendedGpus": [
+            "L4",
+            "A100_40G",
+            "A100_80G",
+            "H100"
+          ],
+          "totalSizeBytes": 21279328135,
+          "files": [
+            {
+              "id": "wan-unet",
+              "filename": "wan2.1_t2v_14B_fp8_e4m3fn.safetensors",
+              "driveRelativePath": "wan-2.1/14b-fp8/wan2.1_t2v_14B_fp8_e4m3fn.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/diffusion_models/wan2.1_t2v_14B_fp8_e4m3fn.safetensors",
+              "sizeBytes": 14289605920,
+              "sha256": "2ee88ab18d7ed7691c5b7f8bdc3d0a9815e6efe75499287564830fd209d3cdfb",
+              "role": "diffusion_model"
+            },
+            {
+              "id": "wan-t5",
+              "filename": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "driveRelativePath": "wan-2.1/14b-fp8/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "sizeBytes": 6735906897,
+              "sha256": "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68",
+              "role": "text_encoder"
+            },
+            {
+              "id": "wan-vae",
+              "filename": "wan_2.1_vae.safetensors",
+              "driveRelativePath": "wan-2.1/14b-fp8/wan_2.1_vae.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/vae/wan_2.1_vae.safetensors",
+              "sizeBytes": 253815318,
+              "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b",
+              "role": "vae"
+            }
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t2v",
+          "label": "文生视频",
+          "outputType": "video",
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "画面提示词",
+              "type": "textarea",
+              "required": true,
+              "defaultValue": "一只橘猫戴着飞行员护目镜在阳光草地上奔跑，微距摄影，浅景深"
+            },
+            {
+              "key": "resolution",
+              "label": "分辨率",
+              "type": "select",
+              "defaultValue": "832x480",
+              "options": [
+                { "label": "480p 横屏 (832×480)", "value": "832x480" },
+                { "label": "720p 横屏 (1280×720)", "value": "1280x720" }
+              ]
+            },
+            { "key": "steps", "label": "步数", "type": "slider", "min": 12, "max": 40, "step": 1, "defaultValue": 24 }
+          ],
+          "gpuPresets": {
+            "T4": { "resolution": "832x480", "steps": 18 },
+            "L4": { "resolution": "832x480", "steps": 24 },
+            "A100_40G": { "resolution": "1280x720", "steps": 28 }
+          }
+        }
+      ]
+    },
+    {
+      "id": "qwen-image-2.1",
+      "recipeStatus": "template_needs_pin",
+      "name": "Qwen-Image 2.1",
+      "vendor": "Alibaba Qwen",
+      "license": "Qwen Research License",
+      "modality": "image",
+      "summary": "中文语义理解与文字排版极强的图像模型，常用于先生成高精度角色设定图再送入 H3",
+      "recommendedFor": [
+        "高精度中文出图",
+        "角色三视图/首帧制作"
+      ],
+      "recipeVersion": "2026.12.17-metadata.1",
+      "pinnedEnv": {
+        "engine": "comfyui",
+        "repoUrl": "https://github.com/Comfy-Org/ComfyUI",
+        "engineCommit": "d54bc8caa78b93b53f1c04a6e807331fa6d2922d",
+        "customNodes": [],
+        "pythonPackages": [
+          "aiohappyeyeballs==2.7.1",
+          "aiohttp==3.14.5",
+          "aiosignal==1.4.0",
+          "alembic==1.20.1",
+          "annotated-doc==0.0.7",
+          "annotated-types==0.8.0",
+          "anyio==4.16.0",
+          "attrs==26.1.0",
+          "av==19.1.0",
+          "blake3==1.0.12",
+          "certifi==2026.11.20",
+          "charset-normalizer==3.5.3",
+          "click==8.5.1",
+          "comfy-aimdo==0.6.2",
+          "comfy-angle==0.1.1",
+          "comfy-kitchen==0.2.44",
+          "comfyui-embedded-docs==0.5.20",
+          "comfyui-frontend-package==1.62.3",
+          "comfyui-workflow-templates==0.11.139",
+          "comfyui-workflow-templates-core==0.3.428",
+          "comfyui-workflow-templates-json==0.1.163",
+          "comfyui-workflow-templates-media-api==0.3.84",
+          "comfyui-workflow-templates-media-assets-01==0.1.48",
+          "comfyui-workflow-templates-media-assets-02==0.1.36",
+          "comfyui-workflow-templates-media-assets-03==0.1.19",
+          "comfyui-workflow-templates-media-image==0.3.160",
+          "comfyui-workflow-templates-media-other==0.3.229",
+          "comfyui-workflow-templates-media-video==0.3.101",
+          "einops==0.8.2",
+          "filelock==4.6.1",
+          "frozenlist==1.8.0",
+          "fsspec==2026.9.0",
+          "h11==0.16.0",
+          "hf-xet==1.8.2",
+          "httpcore2==2.18.1",
+          "httpx2==2.18.1",
+          "huggingface-hub==2.8.0",
+          "idna==3.22",
+          "jinja2==3.1.6",
+          "kernels==0.19.3",
+          "kornia==0.9.2",
+          "kornia-rs==0.2.0",
+          "mako==1.4.3",
+          "markdown-it-py==4.4.0",
+          "markupsafe==3.0.4",
+          "mdurl==0.1.2",
+          "mpmath==1.3.0",
+          "multidict==7.3.0",
+          "networkx==3.7",
+          "numpy==2.5.5",
+          "nvidia-cublas==13.0.0.19",
+          "nvidia-cuda-cupti==13.0.48",
+          "nvidia-cuda-nvrtc==13.0.48",
+          "nvidia-cuda-runtime==13.0.48",
+          "nvidia-cudnn-cu13==9.13.0.50",
+          "nvidia-cufft==12.0.0.15",
+          "nvidia-cufile==1.15.0.42",
+          "nvidia-curand==10.4.0.35",
+          "nvidia-cusolver==12.0.3.29",
+          "nvidia-cusparse==12.6.2.49",
+          "nvidia-cusparselt-cu13==0.8.0",
+          "nvidia-nccl-cu13==2.27.7",
+          "nvidia-nvjitlink==13.0.39",
+          "nvidia-nvshmem-cu13==3.3.24",
+          "nvidia-nvtx==13.0.39",
+          "packaging==26.4",
+          "pillow==13.0.0",
+          "propcache==0.5.4",
+          "psutil==7.2.2",
+          "pydantic==2.14.4",
+          "pydantic-core==2.50.5",
+          "pydantic-settings==2.16.4",
+          "pygments==2.21.0",
+          "pyopengl==4.0.0",
+          "python-dotenv==1.2.4",
+          "pyyaml==6.0.5",
+          "regex==2026.12.10",
+          "requests==2.34.2",
+          "rich==15.0.0",
+          "safetensors==0.8.0",
+          "scipy==1.18.1",
+          "sentencepiece==0.2.3",
+          "setuptools==84.2.1",
+          "shellingham==1.5.4",
+          "simpleeval==1.0.8",
+          "spandrel==0.4.2",
+          "sqlalchemy==2.1.10",
+          "sympy==1.14.0",
+          "tokenizers==0.23.3",
+          "tomlkit==0.15.3",
+          "torch==2.9.1+cu130",
+          "torchaudio==2.9.1+cu130",
+          "torchsde==0.2.6",
+          "torchvision==0.24.1+cu130",
+          "tqdm==4.70.2",
+          "trampoline==0.1.2",
+          "transformers==5.27.1",
+          "triton==3.5.1",
+          "truststore==0.10.5",
+          "typer==0.29.4",
+          "typing-extensions==4.16.0",
+          "typing-inspection==0.4.5",
+          "urllib3==2.8.1",
+          "yarl==1.25.1"
+        ]
+      },
+      "variants": [
+        {
+          "id": "int8",
+          "label": "INT8 ConvRot（显卡兼容性待实测）",
+          "quantization": "INT8",
+          "minVramGb": 14,
+          "recommendedGpus": [
+            "T4",
+            "L4",
+            "A100_40G",
+            "A100_80G",
+            "H100"
+          ],
+          "totalSizeBytes": 36225235616,
+          "files": [
+            {
+              "id": "qwen-unet",
+              "filename": "qwen_image_2.1_int8_convrot.safetensors",
+              "driveRelativePath": "qwen-image-2.1/int8/qwen_image_2.1_int8_convrot.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+              "sizeBytes": 7256783064,
+              "sha256": "cb74113cb03faecd79611b01fd7fd642f0aa60d6f0b95086abee214d75eaa57d",
+              "role": "diffusion_model"
+            },
+            {
+              "id": "qwen-encoder",
+              "filename": "qwen3vl_8b_int8_convrot.safetensors",
+              "driveRelativePath": "qwen-image-2.1/int8/qwen3vl_8b_int8_convrot.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+              "sizeBytes": 9350798360,
+              "sha256": "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f",
+              "role": "text_encoder"
+            },
+            {
+              "id": "qwen-vae",
+              "filename": "qwen_image_2.1_vae_bf16.safetensors",
+              "driveRelativePath": "qwen-image-2.1/int8/qwen_image_2.1_vae_bf16.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/vae/qwen_image_2.1_vae_bf16.safetensors",
+              "sizeBytes": 675509688,
+              "sha256": "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
+              "role": "vae"
+            },
+            {
+              "id": "qwen-pe-t2i",
+              "filename": "qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors",
+              "driveRelativePath": "qwen-image-2.1/int8/qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/text_encoders/qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors",
+              "sizeBytes": 9471072252,
+              "sha256": "9182abae56fe05459840a86d22abd21f972061c92fce032630af680c8c5178d3",
+              "role": "text_encoder"
+            },
+            {
+              "id": "qwen-pe-i2i",
+              "filename": "qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors",
+              "driveRelativePath": "qwen-image-2.1/int8/qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/text_encoders/qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors",
+              "sizeBytes": 9471072252,
+              "sha256": "32707d01b427e488af252b95c551989aad59f9fec611a694f5db6bde7f0f1f6c",
+              "role": "text_encoder"
+            }
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t2i",
+          "label": "文生图",
+          "description": "精准理解复杂中文构图与海报文字渲染",
+          "outputType": "image",
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "中文/英文画面提示词",
+              "type": "textarea",
+              "required": true,
+              "defaultValue": "赛博江南古镇水乡海报，灯笼倒映在青石板水面，上方手写毛笔大字「烟雨入画」，电影级体积光，超高细节"
+            },
+            {
+              "key": "aspect",
+              "label": "画幅尺寸",
+              "type": "select",
+              "defaultValue": "1024x1024",
+              "options": [
+                { "label": "16:9 横屏首帧图 (1344×768)", "value": "1344x768" },
+                { "label": "1:1 正方形 (1024×1024)", "value": "1024x1024" },
+                { "label": "9:16 竖屏海报 (768×1344)", "value": "768x1344" }
+              ]
+            },
+            { "key": "steps", "label": "推理步数", "type": "slider", "min": 10, "max": 45, "step": 1, "defaultValue": 25 },
+            { "key": "cfg", "label": "提示词引导强度 (CFG)", "type": "slider", "min": 1, "max": 10, "step": 0.5, "defaultValue": 1.0 }
+          ],
+          "gpuPresets": {
+            "T4": { "aspect": "1024x1024", "steps": 20 },
+            "L4": { "aspect": "1344x768", "steps": 25 },
+            "A100_40G": { "aspect": "1344x768", "steps": 30 }
+          }
+        },
+        {
+          "id": "i2i",
+          "label": "图生图 / 重绘",
+          "description": "保持构图或角色，更改服饰、风格与光照",
+          "outputType": "image",
+          "inputs": [
+            { "key": "refImage", "label": "原图", "type": "image", "required": true },
+            { "key": "prompt", "label": "修改指令", "type": "textarea", "required": true, "defaultValue": "保持人物姿态与面部特征，将服装替换为银色机甲风外套，背景改为雪山日落" },
+            { "key": "denoise", "label": "重绘幅度", "type": "slider", "min": 0.2, "max": 1.0, "step": 0.05, "defaultValue": 1.0 }
+          ],
+          "gpuPresets": {
+            "T4": { "denoise": 1.0 },
+            "A100_40G": { "denoise": 1.0 }
+          }
+        }
+      ]
+    },
+    {
+      "id": "flux-1-dev",
+      "recipeStatus": "template_needs_pin",
+      "name": "FLUX.1-dev",
+      "vendor": "Black Forest Labs",
+      "license": "FLUX.1-dev Non-Commercial",
+      "modality": "image",
+      "summary": "写实摄影感与人像皮肤质感极佳的通用生图底座模型",
+      "recommendedFor": [
+        "写实人像摄影",
+        "商业产品概念图"
+      ],
+      "recipeVersion": "2026.12.17-metadata.1",
+      "pinnedEnv": {
+        "engine": "comfyui",
+        "repoUrl": "https://github.com/Comfy-Org/ComfyUI",
+        "engineCommit": "d54bc8caa78b93b53f1c04a6e807331fa6d2922d",
+        "customNodes": [],
+        "pythonPackages": [
+          "aiohappyeyeballs==2.7.1",
+          "aiohttp==3.14.5",
+          "aiosignal==1.4.0",
+          "alembic==1.20.1",
+          "annotated-doc==0.0.7",
+          "annotated-types==0.8.0",
+          "anyio==4.16.0",
+          "attrs==26.1.0",
+          "av==19.1.0",
+          "blake3==1.0.12",
+          "certifi==2026.11.20",
+          "charset-normalizer==3.5.3",
+          "click==8.5.1",
+          "comfy-aimdo==0.6.2",
+          "comfy-angle==0.1.1",
+          "comfy-kitchen==0.2.44",
+          "comfyui-embedded-docs==0.5.20",
+          "comfyui-frontend-package==1.62.3",
+          "comfyui-workflow-templates==0.11.139",
+          "comfyui-workflow-templates-core==0.3.428",
+          "comfyui-workflow-templates-json==0.1.163",
+          "comfyui-workflow-templates-media-api==0.3.84",
+          "comfyui-workflow-templates-media-assets-01==0.1.48",
+          "comfyui-workflow-templates-media-assets-02==0.1.36",
+          "comfyui-workflow-templates-media-assets-03==0.1.19",
+          "comfyui-workflow-templates-media-image==0.3.160",
+          "comfyui-workflow-templates-media-other==0.3.229",
+          "comfyui-workflow-templates-media-video==0.3.101",
+          "einops==0.8.2",
+          "filelock==4.6.1",
+          "frozenlist==1.8.0",
+          "fsspec==2026.9.0",
+          "h11==0.16.0",
+          "hf-xet==1.8.2",
+          "httpcore2==2.18.1",
+          "httpx2==2.18.1",
+          "huggingface-hub==2.8.0",
+          "idna==3.22",
+          "jinja2==3.1.6",
+          "kernels==0.19.3",
+          "kornia==0.9.2",
+          "kornia-rs==0.2.0",
+          "mako==1.4.3",
+          "markdown-it-py==4.4.0",
+          "markupsafe==3.0.4",
+          "mdurl==0.1.2",
+          "mpmath==1.3.0",
+          "multidict==7.3.0",
+          "networkx==3.7",
+          "numpy==2.5.5",
+          "nvidia-cublas==13.0.0.19",
+          "nvidia-cuda-cupti==13.0.48",
+          "nvidia-cuda-nvrtc==13.0.48",
+          "nvidia-cuda-runtime==13.0.48",
+          "nvidia-cudnn-cu13==9.13.0.50",
+          "nvidia-cufft==12.0.0.15",
+          "nvidia-cufile==1.15.0.42",
+          "nvidia-curand==10.4.0.35",
+          "nvidia-cusolver==12.0.3.29",
+          "nvidia-cusparse==12.6.2.49",
+          "nvidia-cusparselt-cu13==0.8.0",
+          "nvidia-nccl-cu13==2.27.7",
+          "nvidia-nvjitlink==13.0.39",
+          "nvidia-nvshmem-cu13==3.3.24",
+          "nvidia-nvtx==13.0.39",
+          "packaging==26.4",
+          "pillow==13.0.0",
+          "propcache==0.5.4",
+          "psutil==7.2.2",
+          "pydantic==2.14.4",
+          "pydantic-core==2.50.5",
+          "pydantic-settings==2.16.4",
+          "pygments==2.21.0",
+          "pyopengl==4.0.0",
+          "python-dotenv==1.2.4",
+          "pyyaml==6.0.5",
+          "regex==2026.12.10",
+          "requests==2.34.2",
+          "rich==15.0.0",
+          "safetensors==0.8.0",
+          "scipy==1.18.1",
+          "sentencepiece==0.2.3",
+          "setuptools==84.2.1",
+          "shellingham==1.5.4",
+          "simpleeval==1.0.8",
+          "spandrel==0.4.2",
+          "sqlalchemy==2.1.10",
+          "sympy==1.14.0",
+          "tokenizers==0.23.3",
+          "tomlkit==0.15.3",
+          "torch==2.9.1+cu130",
+          "torchaudio==2.9.1+cu130",
+          "torchsde==0.2.6",
+          "torchvision==0.24.1+cu130",
+          "tqdm==4.70.2",
+          "trampoline==0.1.2",
+          "transformers==5.27.1",
+          "triton==3.5.1",
+          "truststore==0.10.5",
+          "typer==0.29.4",
+          "typing-extensions==4.16.0",
+          "typing-inspection==0.4.5",
+          "urllib3==2.8.1",
+          "yarl==1.25.1"
+        ]
+      },
+      "variants": [
+        {
+          "id": "fp8",
+          "label": "FP8 一体化检查点",
+          "quantization": "FP8",
+          "minVramGb": 14,
+          "recommendedGpus": [
+            "T4",
+            "L4",
+            "A100_40G",
+            "H100"
+          ],
+          "totalSizeBytes": 17246524772,
+          "files": [
+            {
+              "id": "flux-fused",
+              "filename": "flux1-dev-fp8.safetensors",
+              "driveRelativePath": "flux-1-dev/fp8/flux1-dev-fp8.safetensors",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Flux-1-Dev/resolve/10cf201a3d49f7ff4de84d6a97d6a32cdfa8cb86/flux1-dev-fp8.safetensors",
+              "sizeBytes": 17246524772,
+              "sha256": "8e91b68084b53a7fc44ed2a3756d821e355ac1a7b6fe29be760c1db532f3d88a",
+              "role": "checkpoint"
+            }
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t2i",
+          "label": "文生图",
+          "outputType": "image",
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "画面提示词",
+              "type": "textarea",
+              "required": true,
+              "defaultValue": "editorial portrait photography of an architect in a sunlit concrete studio, 50mm lens f1.4, natural skin texture"
+            },
+            {
+              "key": "aspect",
+              "label": "画幅",
+              "type": "select",
+              "defaultValue": "1024x1024",
+              "options": [
+                { "label": "1:1 (1024×1024)", "value": "1024x1024" },
+                { "label": "16:9 (1344×768)", "value": "1344x768" }
+              ]
+            },
+            { "key": "steps", "label": "步数", "type": "slider", "min": 15, "max": 40, "step": 1, "defaultValue": 24 }
+          ],
+          "gpuPresets": {
+            "T4": { "steps": 18 },
+            "L4": { "steps": 24 },
+            "A100_40G": { "steps": 28 }
+          }
+        }
+      ]
+    },
+    {
+      "id": "cosyvoice-2",
+      "recipeStatus": "template_needs_pin",
+      "name": "CosyVoice 2",
+      "vendor": "FunAudioLLM",
+      "license": "Apache-2.0",
+      "modality": "audio",
+      "summary": "超低延迟中英文语音合成与 3 秒零样本音色克隆，适合为视频配音",
+      "recommendedFor": [
+        "中英文配音",
+        "3秒人声克隆"
+      ],
+      "recipeVersion": "2026.12.17-metadata.1",
+      "pinnedEnv": {
+        "engine": "custom",
+        "repoUrl": "https://github.com/QwenAudio/CosyVoice",
+        "engineCommit": "06becc8476ae40d1cb9afe8143e7311e650a301c",
+        "customNodes": [],
+        "pythonPackages": [
+          "torch==2.3.1+cu121",
+          "torchaudio==2.3.1+cu121",
+          "modelscope==1.20.0",
+          "transformers==4.51.3"
+        ]
+      },
+      "variants": [
+        {
+          "id": "fp16",
+          "label": "0.5B（FP16 推理候选）",
+          "quantization": "FP16",
+          "minVramGb": 6,
+          "recommendedGpus": [
+            "T4",
+            "L4",
+            "A100_40G",
+            "A100_80G",
+            "H100"
+          ],
+          "totalSizeBytes": 4073955371,
+          "files": [
+            {
+              "id": "cosy-llm-pt",
+              "filename": "llm.pt",
+              "driveRelativePath": "cosyvoice-2/fp16/llm.pt",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/llm.pt",
+              "sizeBytes": 2023316821,
+              "sha256": "b144ef55b51ce8cfb79a73c90dbba0bdaba4e451c0ebcfab20f769264f84a608",
+              "role": "checkpoint"
+            },
+            {
+              "id": "cosy-flow-pt",
+              "filename": "flow.pt",
+              "driveRelativePath": "cosyvoice-2/fp16/flow.pt",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/flow.pt",
+              "sizeBytes": 450575567,
+              "sha256": "ff4c2f867674411e0a08cee702996df13fa67c1cd864c06108da88d16d088541",
+              "role": "checkpoint"
+            },
+            {
+              "id": "cosy-hift-pt",
+              "filename": "hift.pt",
+              "driveRelativePath": "cosyvoice-2/fp16/hift.pt",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/hift.pt",
+              "sizeBytes": 83390254,
+              "sha256": "3386cc880324d4e98e05987b99107f49e40ed925b8ecc87c1f4939432d429879",
+              "role": "checkpoint"
+            },
+            {
+              "id": "cosy-cosyvoice2-yaml",
+              "filename": "cosyvoice2.yaml",
+              "driveRelativePath": "cosyvoice-2/fp16/cosyvoice2.yaml",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/cosyvoice2.yaml",
+              "sizeBytes": 7330,
+              "sha256": "0af2c0d010c477187c39f3e8fd5f1ae2e4e6f90ad03ba37c10ed6c6a87b05959",
+              "role": "config"
+            },
+            {
+              "id": "cosy-campplus-onnx",
+              "filename": "campplus.onnx",
+              "driveRelativePath": "cosyvoice-2/fp16/campplus.onnx",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/campplus.onnx",
+              "sizeBytes": 28303423,
+              "sha256": "a6ac6a63997761ae2997373e2ee1c47040854b4b759ea41ec48e4e42df0f4d73",
+              "role": "checkpoint"
+            },
+            {
+              "id": "cosy-speech_tokenizer_v2-onnx",
+              "filename": "speech_tokenizer_v2.onnx",
+              "driveRelativePath": "cosyvoice-2/fp16/speech_tokenizer_v2.onnx",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/speech_tokenizer_v2.onnx",
+              "sizeBytes": 496082973,
+              "sha256": "d43342aa12163a80bf07bffb94c9de2e120a8df2f9917cd2f642e7f4219c6f71",
+              "role": "checkpoint"
+            },
+            {
+              "id": "cosy-config-json",
+              "filename": "config.json",
+              "driveRelativePath": "cosyvoice-2/fp16/config.json",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/config.json",
+              "sizeBytes": 2,
+              "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "role": "config"
+            },
+            {
+              "id": "cosy-configuration-json",
+              "filename": "configuration.json",
+              "driveRelativePath": "cosyvoice-2/fp16/configuration.json",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/configuration.json",
+              "sizeBytes": 47,
+              "sha256": "c502b6328c67638b401df8dd05de89e9e8d1cff9cd0ada10dfbdbe13556c20de",
+              "role": "config"
+            },
+            {
+              "id": "cosy-cosyvoice-blanken-config-json",
+              "filename": "config.json",
+              "driveRelativePath": "cosyvoice-2/fp16/CosyVoice-BlankEN/config.json",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/config.json",
+              "sizeBytes": 659,
+              "sha256": "168aa1bd401abc3bc262ba15ba4e499627a8b4e006e9d050b47c22de20660185",
+              "role": "config"
+            },
+            {
+              "id": "cosy-cosyvoice-blanken-generation_config-json",
+              "filename": "generation_config.json",
+              "driveRelativePath": "cosyvoice-2/fp16/CosyVoice-BlankEN/generation_config.json",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/generation_config.json",
+              "sizeBytes": 242,
+              "sha256": "e558847a8b4402616f1273797b015104dc266fe4b520056fca88823ba8f8ebe6",
+              "role": "config"
+            },
+            {
+              "id": "cosy-cosyvoice-blanken-merges-txt",
+              "filename": "merges.txt",
+              "driveRelativePath": "cosyvoice-2/fp16/CosyVoice-BlankEN/merges.txt",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/merges.txt",
+              "sizeBytes": 1402109,
+              "sha256": "ac8ff86a72bee70828fbc1119bc4398c6f3a9a6e490d7b0dbe917be025478bd0",
+              "role": "config"
+            },
+            {
+              "id": "cosy-cosyvoice-blanken-model-safetensors",
+              "filename": "model.safetensors",
+              "driveRelativePath": "cosyvoice-2/fp16/CosyVoice-BlankEN/model.safetensors",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/model.safetensors",
+              "sizeBytes": 988097824,
+              "sha256": "130282af0dfa9fe5840737cc49a0d339d06075f83c5a315c3372c9a0740d0b96",
+              "role": "checkpoint"
+            },
+            {
+              "id": "cosy-cosyvoice-blanken-tokenizer_config-json",
+              "filename": "tokenizer_config.json",
+              "driveRelativePath": "cosyvoice-2/fp16/CosyVoice-BlankEN/tokenizer_config.json",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/tokenizer_config.json",
+              "sizeBytes": 1287,
+              "sha256": "482bd979881423375ca5414e4e0d94cd7c5349dbb17fffd46b4d36d71e62a1bc",
+              "role": "config"
+            },
+            {
+              "id": "cosy-cosyvoice-blanken-vocab-json",
+              "filename": "vocab.json",
+              "driveRelativePath": "cosyvoice-2/fp16/CosyVoice-BlankEN/vocab.json",
+              "downloadUrl": "https://huggingface.co/FunAudioLLM/CosyVoice2-0.5B/resolve/eec1ae6c79877dbd9379285cf8789c9e0879293d/CosyVoice-BlankEN/vocab.json",
+              "sizeBytes": 2776833,
+              "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+              "role": "config"
+            }
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "tts",
+          "label": "配音合成",
+          "outputType": "audio",
+          "inputs": [
+            {
+              "key": "text",
+              "label": "合成台词文本",
+              "type": "textarea",
+              "required": true,
+              "defaultValue": "欢迎使用 BetterColab，本地一键掌控云端算力，权重校验全部通过后再出发。"
+            },
+            {
+              "key": "voiceStyle",
+              "label": "预置声线",
+              "type": "select",
+              "defaultValue": "zh-female-warm",
+              "options": [
+                { "label": "中文女声 · 温和叙述", "value": "zh-female-warm" },
+                { "label": "中文男声 · 沉稳纪录片", "value": "zh-male-doc" },
+                { "label": "英文女声 · 清晰播报", "value": "en-female-clear" }
+              ]
+            },
+            { "key": "speed", "label": "语速倍率", "type": "slider", "min": 0.7, "max": 1.4, "step": 0.05, "defaultValue": 1.0 }
+          ],
+          "gpuPresets": {
+            "T4": { "speed": 1.0 },
+            "L4": { "speed": 1.0 }
+          }
+        }
+      ]
+    }
+  ]
+}

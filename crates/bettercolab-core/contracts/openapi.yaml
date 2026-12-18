@@ -1,0 +1,678 @@
+openapi: 3.1.0
+info:
+  title: BetterColab Local Backend API
+  version: 1.0.0
+  description: >
+    BetterColab 本地控制端唯一 REST 契约。后端仅监听 127.0.0.1，
+    所有实时进度、监控走势、校验结果和日志通过 /ws/events 推送。
+servers:
+  - url: http://127.0.0.1:8765
+paths:
+  /api/v1/health:
+    get:
+      summary: 健康检查与后端版本信息
+      responses:
+        "200":
+          description: 后端正常
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, version, cliReady]
+                properties:
+                  status: { type: string, enum: [ok] }
+                  version: { type: string }
+                  cliReady: { type: boolean }
+
+  /api/v1/auth/status:
+    get:
+      summary: 获取 Google OAuth 授权状态
+      responses:
+        "200":
+          description: 授权状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthStatus"
+
+  /api/v1/auth/login:
+    post:
+      summary: 通过平台支持的方式绑定 Google Colab 账号
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                method: { type: string, enum: [auto, adc, custom], default: auto }
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthStatus"
+
+  /api/v1/auth/cancel:
+    post:
+      summary: 取消正在等待的 Google 授权，返回当前绑定状态
+      responses:
+        "200":
+          description: 当前授权状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthStatus"
+
+  /api/v1/auth/logout:
+    post:
+      summary: 退出并清理本地令牌
+      responses:
+        "200":
+          description: 已退出
+
+  /api/v1/config:
+    get:
+      summary: 获取用户持久化配置
+      responses:
+        "200":
+          description: 当前配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppConfig"
+    patch:
+      summary: 更新用户配置（本地保存目录、Drive 备份开关、默认模型、闲置保护等）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppConfigPatch"
+      responses:
+        "200":
+          description: 更新后的配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppConfig"
+
+  /api/v1/config/maintenance:
+    post:
+      summary: 清理应用临时缓存或重置本地配置，保留作品目录与作品文件
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MaintenanceRequest"
+      responses:
+        "200":
+          description: 维护结果及当前配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MaintenanceResult"
+        "409":
+          description: 运行中的任务或受保护路径阻止清理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorDetail"
+        "422":
+          description: 请求体不符合契约
+
+  /api/v1/colab/status:
+    get:
+      summary: 获取当前 Colab 实例与监控状态
+      responses:
+        "200":
+          description: 实例状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ColabStatus"
+
+  /api/v1/colab/connect:
+    post:
+      summary: 按用户选择的 GPU 申请并连接 Colab 实例，挂载 Drive 并建立本地 SSH 隧道
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [gpuTier]
+              properties:
+                gpuTier:
+                  type: string
+                  enum: [T4, L4, A100_40G, A100_80G, H100, G4, AUTO]
+                highMem:
+                  type: boolean
+                  default: true
+      responses:
+        "200":
+          description: 已触发或已连接
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ColabStatus"
+
+  /api/v1/colab/disconnect:
+    post:
+      summary: 立即断开并释放 Colab 实例以停止消耗 CU
+      responses:
+        "200":
+          description: 已释放
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ColabStatus"
+
+  /api/v1/models:
+    get:
+      summary: 获取全量多模态模型目录与各变体 Drive 校验状态
+      responses:
+        "200":
+          description: 模型目录列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [models]
+                properties:
+                  models:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ModelWithVerifyState"
+
+  /api/v1/models/{modelId}/verify:
+    post:
+      summary: 对指定模型变体在 Google Drive 上的权重执行逐文件字节严格校验
+      parameters:
+        - name: modelId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variantId]
+              properties:
+                variantId: { type: string }
+      responses:
+        "200":
+          description: 校验报告
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyReport"
+
+  /api/v1/models/{modelId}/download:
+    post:
+      summary: 在云端 Colab 实例内将全量权重直下到 Google Drive（自动接校验闸门）
+      parameters:
+        - name: modelId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variantId]
+              properties:
+                variantId: { type: string }
+                backupLocal:
+                  type: boolean
+                  default: false
+                  description: Drive 严格校验通过后，同步已验证权重到应用专用本地缓存
+      responses:
+        "202":
+          description: 下载任务已受理
+
+  /api/v1/models/{modelId}/resume-missing:
+    post:
+      summary: 仅断点续传未通过校验或缺失的文件
+      parameters:
+        - name: modelId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variantId]
+              properties:
+                variantId: { type: string }
+                backupLocal:
+                  type: boolean
+                  default: false
+                  description: Drive 严格校验通过后，同步已验证权重到应用专用本地缓存
+      responses:
+        "202":
+          description: 断点续传已开始
+
+  /api/v1/models/{modelId}/uninstall:
+    post:
+      summary: 卸载指定模型变体的权重，或仅清理对应的下载残留
+      parameters:
+        - name: modelId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModelUninstallRequest"
+      responses:
+        "200":
+          description: 清理计数、更新的权重校验和 Colab 状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelUninstallResult"
+        "404":
+          description: 未知的模型或变体
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorDetail"
+        "409":
+          description: 活动模型、并行操作或不可安全访问的存储阻止清理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorDetail"
+        "422":
+          description: 请求体不符合契约
+
+  /api/v1/models/{modelId}/switch:
+    post:
+      summary: 一键切换当前运行模型（校验 -> 卸载旧模型显存 -> 加载新模型）
+      parameters:
+        - name: modelId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variantId]
+              properties:
+                variantId: { type: string }
+      responses:
+        "200":
+          description: 切换成功
+        "409":
+          description: 目标模型权重未通过严格校验，阻断切换
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyReport"
+
+  /api/v1/deploy/start:
+    post:
+      summary: 启动 6 阶段全自动部署（强校验不通过时返回 409 阻断）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [modelId, variantId]
+              properties:
+                modelId: { type: string }
+                variantId: { type: string }
+      responses:
+        "202":
+          description: 部署流水线已启动
+        "409":
+          description: 权重校验闸门未通过，强制阻断进入部署阶段
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifyReport"
+
+  /api/v1/deploy/status:
+    get:
+      summary: 获取 6 阶段部署流水线实时状态
+      responses:
+        "200":
+          description: 流水线状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PipelineState"
+
+  /api/v1/jobs:
+    get:
+      summary: 列出当前会话与近期创作任务
+      responses:
+        "200":
+          description: 任务列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jobs]
+                properties:
+                  jobs:
+                    type: array
+                    items: { $ref: "#/components/schemas/GenerationJob" }
+    post:
+      summary: 提交多模态创作生成任务（完成后自动回传本地目录）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [modelId, variantId, taskId, params]
+              properties:
+                modelId: { type: string }
+                variantId: { type: string }
+                taskId: { type: string }
+                params: { type: object }
+                backupToDrive: { type: boolean }
+      responses:
+        "202":
+          description: 任务已入队
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerationJob"
+
+  /api/v1/jobs/{jobId}/cancel:
+    post:
+      summary: 取消排队或执行中的生成任务
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 已取消
+
+  /api/v1/gallery:
+    get:
+      summary: 获取本地已保存作品与 Drive 备份状态列表
+      responses:
+        "200":
+          description: 作品列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/GalleryItem" }
+
+  /api/v1/logs:
+    get:
+      summary: 拉取最近运行日志
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 200 }
+      responses:
+        "200":
+          description: 日志列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items: { $ref: "#/components/schemas/LogEntry" }
+
+components:
+  schemas:
+    AuthStatus:
+      type: object
+      required: [authenticated]
+      properties:
+        authenticated: { type: boolean }
+        email: { type: string }
+        driveMounted: { type: boolean }
+        authMethod: { type: string, enum: [adc, custom, native] }
+        adcAvailable: { type: boolean }
+        customClientConfigured: { type: boolean }
+        loginPending: { type: boolean }
+
+    AppConfig:
+      type: object
+      required:
+        - driveModelsRoot
+        - localOutputDir
+        - backupToDrive
+        - defaultModelId
+        - defaultVariantId
+        - preferredGpuTier
+        - idleTimeoutMinutes
+        - onboardingCompleted
+      properties:
+        driveModelsRoot: { type: string }
+        localOutputDir: { type: string }
+        backupToDrive: { type: boolean }
+        defaultModelId: { type: string }
+        defaultVariantId: { type: string }
+        preferredGpuTier: { type: string }
+        idleTimeoutMinutes: { type: integer }
+        onboardingCompleted: { type: boolean }
+        networkProxyUrl:
+          type: string
+          default: ""
+          description: HTTP(S) 代理地址，无凭据或路径；留空跟随系统代理。
+
+    AppConfigPatch:
+      type: object
+      properties:
+        driveModelsRoot: { type: string }
+        localOutputDir: { type: string }
+        backupToDrive: { type: boolean }
+        defaultModelId: { type: string }
+        defaultVariantId: { type: string }
+        preferredGpuTier: { type: string }
+        idleTimeoutMinutes: { type: integer }
+        onboardingCompleted: { type: boolean }
+        networkProxyUrl:
+          type: string
+          default: ""
+          description: HTTP(S) 代理地址，无凭据或路径；留空跟随系统代理。
+
+    ErrorDetail:
+      type: object
+      required: [detail]
+      properties:
+        detail: { type: string }
+
+    MaintenanceRequest:
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: { type: string, enum: [clear_cache, reset_config] }
+
+    MaintenanceResult:
+      type: object
+      additionalProperties: false
+      required: [deletedFiles, freedBytes, config]
+      properties:
+        deletedFiles: { type: integer, minimum: 0 }
+        freedBytes: { type: integer, minimum: 0 }
+        config: { $ref: "#/components/schemas/AppConfig" }
+
+    ModelUninstallRequest:
+      type: object
+      additionalProperties: false
+      required: [variantId, scope]
+      properties:
+        variantId: { type: string, minLength: 1 }
+        scope: { type: string, enum: [drive, local, both] }
+        cleanResidualsOnly:
+          type: boolean
+          default: false
+          description: 仅删除目录清单中权重旁的 .part、.tmp、.aria2 残留，不动完整文件
+
+    ModelUninstallResult:
+      type: object
+      additionalProperties: false
+      required: [deletedFiles, freedBytes, verifyReport, colabStatus]
+      properties:
+        deletedFiles: { type: integer, minimum: 0 }
+        freedBytes: { type: integer, minimum: 0 }
+        verifyReport: { $ref: "#/components/schemas/VerifyReport" }
+        colabStatus: { $ref: "#/components/schemas/ColabStatus" }
+
+    ColabStatus:
+      type: object
+      required: [state, gpuTier, vramTotalGb, vramUsedGb, ramTotalGb, ramUsedGb, driveTotalGb, driveUsedGb, cuRemaining, cuBurnRatePerHour, idleRemainingSeconds]
+      properties:
+        state: { type: string, enum: [disconnected, connecting, connected, error] }
+        gpuTier: { type: string }
+        gpuName: { type: string }
+        vramTotalGb: { type: number }
+        vramUsedGb: { type: number }
+        ramTotalGb: { type: number }
+        ramUsedGb: { type: number }
+        driveTotalGb: { type: number }
+        driveUsedGb: { type: number }
+        cuRemaining: { type: number }
+        cuBurnRatePerHour: { type: number }
+        idleRemainingSeconds: { type: integer }
+        activeModelId: { type: string }
+        activeVariantId: { type: string }
+        tunnelPort: { type: integer }
+
+    FileVerifyItem:
+      type: object
+      required: [fileId, filename, drivePath, expectedBytes, actualBytes, status]
+      properties:
+        fileId: { type: string }
+        filename: { type: string }
+        drivePath: { type: string }
+        expectedBytes: { type: integer }
+        actualBytes: { type: integer }
+        hasPartFile: { type: boolean }
+        status:
+          type: string
+          enum: [verified, missing, size_mismatch, partial_residual, hash_mismatch]
+
+    VerifyReport:
+      type: object
+      required: [modelId, variantId, passed, verifiedCount, totalCount, missingBytes, checkedAt, files]
+      properties:
+        modelId: { type: string }
+        variantId: { type: string }
+        passed: { type: boolean }
+        verifiedCount: { type: integer }
+        totalCount: { type: integer }
+        missingBytes: { type: integer }
+        checkedAt: { type: string }
+        blockReason: { type: string }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/FileVerifyItem" }
+
+    ModelWithVerifyState:
+      type: object
+      required: [manifest, verifyByVariant]
+      properties:
+        manifest: { type: object }
+        verifyByVariant:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/VerifyReport"
+
+    PipelineStage:
+      type: object
+      required: [id, label, status]
+      properties:
+        id:
+          type: string
+          enum: [auth, instance, drive, verify, deploy, tunnel]
+        label: { type: string }
+        status:
+          type: string
+          enum: [pending, running, done, blocked, error]
+        message: { type: string }
+        durationMs: { type: integer }
+
+    PipelineState:
+      type: object
+      required: [overallStatus, stages]
+      properties:
+        overallStatus: { type: string, enum: [idle, running, ready, blocked, error] }
+        targetModelId: { type: string }
+        targetVariantId: { type: string }
+        stages:
+          type: array
+          items: { $ref: "#/components/schemas/PipelineStage" }
+
+    GenerationJob:
+      type: object
+      required: [id, modelId, variantId, taskId, outputType, status, progress, params, createdAt]
+      properties:
+        id: { type: string }
+        modelId: { type: string }
+        variantId: { type: string }
+        taskId: { type: string }
+        outputType: { type: string, enum: ["video", "image", "audio"] }
+        status: { type: string, enum: [queued, running, downloading_result, completed, failed, cancelled] }
+        progress: { type: number }
+        stepLabel: { type: string }
+        etaSeconds: { type: integer }
+        params: { type: object }
+        localOutputPath: { type: string }
+        driveBackupPath: { type: string }
+        errorMessage: { type: string }
+        createdAt: { type: string }
+
+    GalleryItem:
+      type: object
+      required: [id, modelId, modelName, variantId, taskId, recipeVersion, outputType, localPath, driveBackedUp, params, createdAt]
+      properties:
+        id: { type: string }
+        modelId: { type: string }
+        modelName: { type: string }
+        variantId: { type: string }
+        taskId: { type: string }
+        recipeVersion: { type: string }
+        outputType: { type: string, enum: [video, image, audio] }
+        localPath: { type: string }
+        driveBackedUp: { type: boolean }
+        driveBackupPath: { type: string }
+        previewUrl: { type: string }
+        params: { type: object }
+        createdAt: { type: string }
+
+    LogEntry:
+      type: object
+      required: [id, timestamp, level, source, message]
+      properties:
+        id: { type: string }
+        timestamp: { type: string }
+        level: { type: string, enum: [INFO, WARN, ERROR] }
+        source: { type: string }
+        message: { type: string }

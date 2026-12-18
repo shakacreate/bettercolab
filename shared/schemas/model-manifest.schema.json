@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bettercolab.dev/schemas/model-manifest.schema.json",
+  "title": "BetterColab Model Manifest",
+  "description": "多模态模型配方清单，锁定推理引擎 commit、依赖版本、逐文件精确校验清单与动态创作表单协议",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "modality",
+    "summary",
+    "recommendedFor",
+    "recipeVersion",
+    "pinnedEnv",
+    "variants",
+    "tasks"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9.-]*$",
+      "description": "模型唯一标识符，支持版本号小数点，如 minimax-h3、wan-2.1、qwen-image-2.1"
+    },
+    "recipeStatus": {
+      "type": "string",
+      "enum": ["verified_for_gpu", "template_needs_pin"],
+      "description": "区分已完成真机/GitHub/HF 实测锁定的配方与尚待解析真实 commit/字节数的模板配方"
+    },
+    "name": {
+      "type": "string",
+      "description": "显示名称"
+    },
+    "vendor": {
+      "type": "string",
+      "description": "模型发布方"
+    },
+    "license": {
+      "type": "string",
+      "description": "开源或社区许可名称"
+    },
+    "modality": {
+      "type": "string",
+      "enum": ["video", "image", "audio", "multimodal"],
+      "description": "所属模态分类"
+    },
+    "summary": {
+      "type": "string",
+      "description": "一句话清晰定位"
+    },
+    "recommendedFor": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "面向新手的场景推荐标签"
+    },
+    "recipeVersion": {
+      "type": "string",
+      "description": "配方锁定版本号，如 2026.12.1-pinned"
+    },
+    "pinnedEnv": {
+      "type": "object",
+      "required": ["engine", "repoUrl", "engineCommit", "pythonPackages"],
+      "properties": {
+        "engine": {
+          "type": "string",
+          "enum": ["comfyui", "diffusers", "custom"],
+          "description": "底层无头推理引擎"
+        },
+        "repoUrl": { "type": "string", "format": "uri" },
+        "engineCommit": {
+          "type": "string",
+          "minLength": 7,
+          "description": "精确锁定的 Git Commit SHA，禁止 main/latest"
+        },
+        "customNodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "repoUrl", "commit"],
+            "properties": {
+              "name": { "type": "string" },
+              "repoUrl": { "type": "string", "format": "uri" },
+              "commit": { "type": "string", "minLength": 7 }
+            }
+          }
+        },
+        "pythonPackages": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "必须带精确版本号的包列表，如 torch==2.5.1"
+        }
+      }
+    },
+    "variants": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "quantization",
+          "minVramGb",
+          "recommendedGpus",
+          "totalSizeBytes",
+          "files"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "quantization": {
+            "type": "string",
+            "enum": ["BF16", "FP16", "FP8", "INT8", "NF4", "GGUF"]
+          },
+          "minVramGb": { "type": "number", "minimum": 4 },
+          "recommendedGpus": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": ["T4", "L4", "A100_40G", "A100_80G", "H100", "G4"]
+            }
+          },
+          "totalSizeBytes": { "type": "integer", "minimum": 1 },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "filename", "driveRelativePath", "downloadUrl", "sizeBytes", "role"],
+              "properties": {
+                "id": { "type": "string" },
+                "filename": { "type": "string" },
+                "driveRelativePath": { "type": "string" },
+                "downloadUrl": { "type": "string", "format": "uri" },
+                "sizeBytes": { "type": "integer", "minimum": 1 },
+                "sha256": { "type": "string" },
+                "role": {
+                  "type": "string",
+                  "enum": ["checkpoint", "diffusion_model", "text_encoder", "vae", "audio_codec", "lora", "config"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "outputType", "inputs", "gpuPresets"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "description": { "type": "string" },
+          "outputType": { "type": "string", "enum": ["video", "image", "audio"] },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["key", "label", "type"],
+              "properties": {
+                "key": { "type": "string" },
+                "label": { "type": "string" },
+                "type": {
+                  "type": "string",
+                  "enum": ["textarea", "text", "image", "audio", "select", "slider", "number", "switch"]
+                },
+                "required": { "type": "boolean" },
+                "placeholder": { "type": "string" },
+                "helpText": { "type": "string" },
+                "defaultValue": {},
+                "min": { "type": "number" },
+                "max": { "type": "number" },
+                "step": { "type": "number" },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["label", "value"],
+                    "properties": {
+                      "label": { "type": "string" },
+                      "value": {}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "gpuPresets": {
+            "type": "object",
+            "description": "按显卡型号提供的防 OOM 默认参数覆写表",
+            "additionalProperties": { "type": "object" }
+          }
+        }
+      }
+    }
+  }
+}

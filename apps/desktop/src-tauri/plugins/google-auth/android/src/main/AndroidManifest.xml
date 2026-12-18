@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Play services returns its PendingIntent result to the caller.
+         No exported redirect Activity or callback intent-filter is needed. -->
+</manifest>

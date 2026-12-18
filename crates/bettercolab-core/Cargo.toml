@@ -1,0 +1,55 @@
+[package]
+name = "bettercolab-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Loopback-only, in-process Colab runtime for Tauri on phones and desktops"
+
+[lib]
+name = "bettercolab_core"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+futures-util = { version = "0.3", features = ["sink"] }
+hex = "0.4"
+jsonschema = { version = "0.37", default-features = false }
+rand = "0.8"
+rand10 = { package = "rand", version = "0.10" }
+# The convenience alias rustls-tls pulls in ring's C/asm. Use the same
+# WebPKI rustls backend without that provider; use Graviola instead.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots-no-provider", "json", "stream", "multipart", "system-proxy"] }
+russh = { path = "vendor/russh", version = "=0.66.2", default-features = false, features = ["cipher-aes-ctr"] }
+russh-sftp = { version = "2", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["std","tls12"] }
+rustls-graviola = "=0.4.6"
+graviola = "=0.4.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "fs", "process"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect","rustls-tls-webpki-roots"] }
+tokio-util = { version = "0.7", features = ["rt", "io"] }
+url = "2"
+uuid = { version = "1", features = ["v4","serde"] }
+webpki-roots = "1"
+zeroize = "1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+open = "5"
+
+[dev-dependencies]
+serde_yaml = "0.9"
+tokio = { version = "1", features = ["test-util"] }
+
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1"

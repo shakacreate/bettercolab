@@ -1,0 +1,150 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bettercolab.dev/schemas/ws-events.schema.json",
+  "title": "BetterColab WebSocket Events",
+  "description": "WebSocket /ws/events 推送的所有实时事件格式规范",
+  "type": "object",
+  "required": ["type", "timestamp", "payload"],
+  "properties": {
+    "type": {
+      "type": "string",
+      "enum": [
+        "telemetry.tick",
+        "pipeline.update",
+        "download.progress",
+        "verify.result",
+        "model.switched",
+        "model.uninstalled",
+        "job.progress",
+        "job.completed",
+        "job.failed",
+        "log.entry"
+      ]
+    },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "telemetry.tick" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["vramUsedGb", "vramTotalGb", "ramUsedGb", "ramTotalGb", "driveUsedGb", "driveTotalGb", "cuRemaining", "idleRemainingSeconds"],
+            "properties": {
+              "vramUsedGb": { "type": "number" },
+              "vramTotalGb": { "type": "number" },
+              "ramUsedGb": { "type": "number" },
+              "ramTotalGb": { "type": "number" },
+              "driveUsedGb": { "type": "number" },
+              "driveTotalGb": { "type": "number" },
+              "cuRemaining": { "type": "number" },
+              "cuBurnRatePerHour": { "type": "number" },
+              "idleRemainingSeconds": { "type": "integer" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "download.progress" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["modelId", "variantId", "currentFile", "overallPercent", "speedMbps"],
+            "properties": {
+              "modelId": { "type": "string" },
+              "variantId": { "type": "string" },
+              "currentFile": { "type": "string" },
+              "filePercent": { "type": "number" },
+              "overallPercent": { "type": "number" },
+              "speedMbps": { "type": "number" },
+              "etaSeconds": { "type": "integer" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "verify.result" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["modelId", "variantId", "passed", "verifiedCount", "totalCount"],
+            "properties": {
+              "modelId": { "type": "string" },
+              "variantId": { "type": "string" },
+              "passed": { "type": "boolean" },
+              "verifiedCount": { "type": "integer" },
+              "totalCount": { "type": "integer" },
+              "blockReason": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "model.uninstalled" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["modelId", "variantId", "scope", "cleanResidualsOnly", "deletedFiles", "freedBytes", "verifyReport", "colabStatus"],
+            "properties": {
+              "modelId": { "type": "string", "minLength": 1 },
+              "variantId": { "type": "string", "minLength": 1 },
+              "scope": { "enum": ["drive", "local", "both"] },
+              "cleanResidualsOnly": { "type": "boolean" },
+              "deletedFiles": { "type": "integer", "minimum": 0 },
+              "freedBytes": { "type": "integer", "minimum": 0 },
+              "verifyReport": {
+                "type": "object",
+                "required": ["modelId", "variantId", "passed", "verifiedCount", "totalCount", "missingBytes", "checkedAt", "files"],
+                "properties": {
+                  "modelId": { "type": "string" },
+                  "variantId": { "type": "string" },
+                  "passed": { "type": "boolean" },
+                  "verifiedCount": { "type": "integer", "minimum": 0 },
+                  "totalCount": { "type": "integer", "minimum": 0 },
+                  "missingBytes": { "type": "integer", "minimum": 0 },
+                  "checkedAt": { "type": "string" },
+                  "files": { "type": "array" }
+                }
+              },
+              "colabStatus": {
+                "type": "object",
+                "required": ["state", "gpuTier", "vramTotalGb", "vramUsedGb", "ramTotalGb", "ramUsedGb", "driveTotalGb", "driveUsedGb", "cuRemaining", "cuBurnRatePerHour", "idleRemainingSeconds"],
+                "properties": {
+                  "state": { "enum": ["disconnected", "connecting", "connected", "error"] },
+                  "driveUsedGb": { "type": "number" },
+                  "driveTotalGb": { "type": "number" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "job.progress" } } },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "required": ["jobId", "progress", "stepLabel"],
+            "properties": {
+              "jobId": { "type": "string" },
+              "progress": { "type": "number" },
+              "stepLabel": { "type": "string" },
+              "etaSeconds": { "type": "integer" }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
