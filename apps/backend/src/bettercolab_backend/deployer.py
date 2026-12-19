@@ -121,12 +121,6 @@ def build_install_script(manifest: dict, variant: dict, models_dir=MODELS) -> st
     commands.append('python3 -I -m venv --without-pip "$stage/venv"')
     commands.extend([
         'pip_cache=/tmp/bettercolab-pip-cache',
-        'if [ -d /content/drive/MyDrive ] && [ ! -L /content/drive/MyDrive/BetterColab ] && [ "$(df -Pk /content/drive/MyDrive | awk \'NR==2{print $4}\')" -ge 6291456 ]; then',
-        '  mkdir -p /content/drive/MyDrive/BetterColab/.pip-cache',
-        '  if [ ! -L /content/drive/MyDrive/BetterColab/.pip-cache ]; then',
-        '    pip_cache=/content/drive/MyDrive/BetterColab/.pip-cache',
-        '  fi',
-        'fi',
         'mkdir -p "$pip_cache"',
     ])
     packages: dict[str, list[str]] = {}
@@ -139,10 +133,27 @@ def build_install_script(manifest: dict, variant: dict, models_dir=MODELS) -> st
             index = "https://download.pytorch.org/whl/" + cuda.group(1)
         packages.setdefault(index, []).append(quote(f"{requirement.name}=={version}"))
     for index, pins in packages.items():
-        commands.append(
-            'python3 -I -m pip --python="$stage/venv/bin/python" install --isolated --no-deps --only-binary=:all: '
-            f'--disable-pip-version-check --cache-dir="$pip_cache" --index-url={index} ' + " ".join(pins)
-        )
+        pin_args = " ".join(pins)
+        commands.extend([
+            '_bc_uv_ok=0',
+            'if command -v uv >/dev/null 2>&1; then',
+            '  echo "Detected uv, installing pinned wheels via local SSD cache..."',
+            '  mkdir -p /tmp/bettercolab-uv-cache',
+            '  set +e',
+            f'  uv pip install --no-config --python="$stage/venv/bin/python" --no-deps --only-binary=:all: --cache-dir=/tmp/bettercolab-uv-cache --index-url={index} {pin_args}',
+            '  _bc_uv_rc=$?',
+            '  set -e',
+            '  if [ "$_bc_uv_rc" -eq 0 ]; then',
+            '    _bc_uv_ok=1',
+            '  else',
+            '    echo "uv install unavailable or failed, falling back to local SSD pip..."',
+            '  fi',
+            'fi',
+            'if [ "$_bc_uv_ok" -ne 1 ]; then',
+            '  python3 -I -m pip --python="$stage/venv/bin/python" install --isolated --no-deps --only-binary=:all: '
+            f'--disable-pip-version-check --progress-bar=off --cache-dir="$pip_cache" --index-url={index} {pin_args}',
+            'fi',
+        ])
     commands.append('python3 -I -m pip --python="$stage/venv/bin/python" check --isolated --disable-pip-version-check')
     if env["engine"] == "comfyui":
         commands.extend(['test ! -L "$stage/engine/models"', 'mkdir -p "$stage/engine/models"'])

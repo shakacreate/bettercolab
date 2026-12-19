@@ -226,3 +226,39 @@ def test_runtime_status_reads_account_cu_before_gpu_connect(tmp_path):
             await rm.stop()
 
     asyncio.run(scenario())
+
+
+def test_probe_forward_retries_transient_error_in_place_but_not_security_error(tmp_path, monkeypatch):
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200))) as http:
+            provider = ColabProvider(AuthStub(), tmp_path, client=http)
+            provider._kernel_ids["mount"] = "stale-mount-kernel"
+            calls = []
+
+            async def flaky_once():
+                calls.append("once")
+                if len(calls) == 1:
+                    raise ProviderError("OpenSSH 严格主机校验或回环转发未完成（退出码 255）。[ws=timeout]")
+
+            monkeypatch.setattr(provider, "_probe_forward_once", flaky_once)
+            await provider._probe_forward()
+            assert calls == ["once", "once"]
+            assert "mount" not in provider._kernel_ids
+
+            sec_calls = []
+
+            async def security_once():
+                sec_calls.append("sec")
+                raise ProviderError("实例与已固定的主机密钥不一致，已停止连接。")
+
+            monkeypatch.setattr(provider, "_probe_forward_once", security_once)
+            with pytest.raises(ProviderError, match="主机密钥不一致"):
+                await provider._probe_forward()
+            assert sec_calls == ["sec"]
+
+    asyncio.run(scenario())

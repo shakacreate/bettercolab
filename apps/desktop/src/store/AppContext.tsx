@@ -203,7 +203,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [weightStorageTarget, setWeightStorageTarget] = useState<WeightStorageTarget>(
     savedPrefs.weightStorageTarget ?? 'cloud_drive'
   );
-  const [autoFallbackGpu, setAutoFallbackGpu] = useState<boolean>(savedPrefs.autoFallbackGpu ?? true);
+  const [autoFallbackGpu, setAutoFallbackGpu] = useState<boolean>(savedPrefs.autoFallbackGpu ?? false);
 
   const [navPage, setNavPage] = useState<NavPage>('studio');
   const [gpuPickerOpen, setGpuPickerOpen] = useState<boolean>(false);
@@ -407,6 +407,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const pendingAutoDeployRef = useRef<{ modelId: string; variantId: string } | null>(null);
   const autoRecoveringRef = useRef(false);
   const userCancelledRef = useRef(false);
+  const cardAcquiredRef = useRef(false);
   const autoFallbackGpuRef = useRef(autoFallbackGpu);
   autoFallbackGpuRef.current = autoFallbackGpu;
   const activeVariantMinVramRef = useRef(activeVariant.minVramGb);
@@ -553,6 +554,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const p = evt.payload;
       if (evt.type === 'telemetry.tick') {
         const tick = p as unknown as Partial<ColabStatus>;
+        if (tick.drivePromptId) cardAcquiredRef.current = true;
         ++statusRevision.current;
         observeConnect(tick);
         // WS telemetry omits optional model/tunnel details. Keep them while online;
@@ -706,7 +708,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast('danger', jf.errorMessage ?? jf.message ?? '任务执行失败');
       } else if (evt.type === 'log.entry') {
         const entry = p as unknown as LogEntry;
-        if (entry.source === 'colab' && entry.level === 'INFO') setConnectionProgress(entry.message);
+        if (entry.source === 'colab' && entry.level === 'INFO') {
+          setConnectionProgress(entry.message);
+          if (/已收到实例|等待内核|启动 Python 内核|核实显卡|Google Drive|Drive 授权|Drive 挂载|SSH|主机密钥|初始监控/i.test(entry.message)) {
+            cardAcquiredRef.current = true;
+          }
+        }
         if (entry.source === 'verify') setVerifyProgressNote(entry.message);
         if (entry.level === 'ERROR' && entry.source === 'download') {
           pendingAutoDeployRef.current = null;
@@ -849,6 +856,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ): Promise<boolean> => {
     if (requireBinding('连接算力') || pendingCommand.current || colabStateRef.current === 'connecting') return false;
     userCancelledRef.current = false;
+    cardAcquiredRef.current = false;
     const command = ++runtimeCommand.current;
     ++statusRevision.current;
     pendingCommand.current = 'connect';
@@ -1381,18 +1389,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('ok', `${model.name} (${variant.quantization}) 权重已补齐并通过强校验，可一键部署`);
   };
 
+  // 后端所有 ProviderError 都会以 HTTP 503 返回；必须严格限定为「尚未抢到卡 + Google 分配接口 503」，
+  // 绝不允许把已抢卡后的 Drive / 内核 / SSH 波动误判为分配 503 而丢卡重连。
   const isTransient503 = (info: { status?: number; message: string } | null) =>
+    !cardAcquiredRef.current &&
     info?.status === 503 &&
-    !/QUOTA_DENIED|quotaExceeded|DENYLISTED|PERMISSION_DENIED|TOO_MANY_ASSIGNMENTS|CONCURRENT/i.test(
+    /Google Colab：.*HTTP 503/i.test(info.message) &&
+    !/OpenSSH|SSH|主机密钥|回环|Drive|内核|远端任务超时|QUOTA_DENIED|quotaExceeded|DENYLISTED|PERMISSION_DENIED|TOO_MANY_ASSIGNMENTS|CONCURRENT/i.test(
       info.message
     ) &&
     !/拒绝本次配额|拒绝并发|未获授权|可用资格列表不包含/.test(info.message);
 
+  // 仅在尚未抢到卡且明确为缺卡/配额/分配 503 时允许顺延备选卡；一旦抢到卡或已进入挂载/SSH 阶段绝不换卡。
   const isFallbackableCardError = (info: { status?: number; message: string } | null) => {
-    if (!info) return false;
+    if (!info || cardAcquiredRef.current) return false;
     if (info.status === 401 || info.status === 403) return false;
     if (
-      /未获授权|DENYLISTED|PERMISSION_DENIED|拒绝并发|TOO_MANY_ASSIGNMENTS|CONCURRENT|账号已有|没有可用 Colab 计算单元|已有或尚待核对|未确认释放/i.test(
+      /OpenSSH|SSH|主机密钥|回环|Drive|内核|远端任务超时|未获授权|DENYLISTED|PERMISSION_DENIED|拒绝并发|TOO_MANY_ASSIGNMENTS|CONCURRENT|账号已有|没有可用 Colab 计算单元|已有或尚待核对|未确认释放/i.test(
         info.message
       )
     ) {

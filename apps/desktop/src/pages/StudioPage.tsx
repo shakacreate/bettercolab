@@ -134,6 +134,7 @@ export const StudioPage: React.FC = () => {
     preparingEnv,
     downloadProgress,
     connectionProgress,
+    logs,
     setNavPage,
     setGpuPickerOpen,
     appendLog
@@ -178,6 +179,10 @@ export const StudioPage: React.FC = () => {
     Boolean(colab.drivePromptId)
   );
 
+  const latestDeployLog = activeStage?.id === 'deploy'
+    ? logs.find((entry) => entry.source === 'deploy')?.message
+    : undefined;
+
   const preparingSummary = (() => {
     if (colab.state === 'connecting') {
       return `${preparingPhase.headline}（${preparingPhase.detail}）`;
@@ -192,7 +197,8 @@ export const StudioPage: React.FC = () => {
       );
     }
     if (activeStage) {
-      return `第 ${pipeline.stages.findIndex((s) => s.id === activeStage.id) + 1}/${pipeline.stages.length} 步：${activeStage.label}${activeStage.message ? `（${activeStage.message}）` : '…'}`;
+      const stageDetail = activeStage.message || latestDeployLog;
+      return `第 ${pipeline.stages.findIndex((s) => s.id === activeStage.id) + 1}/${pipeline.stages.length} 步：${activeStage.label}${stageDetail ? `（${stageDetail}）` : '…'}`;
     }
     return `正在为 ${activeModel.name}（${activeVariant.quantization}）准备云端环境…`;
   })();
@@ -461,7 +467,10 @@ export const StudioPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <Loader2 className="w-4 h-4 shrink-0 animate-spin" style={{ color: 'var(--accent)' }} />
-              <span className="text-[14px] font-semibold" style={{ color: 'var(--accent-on-soft)' }}>
+              <span
+                className={`text-[14px] font-semibold truncate ${privacyBlur && (colab.state === 'connecting' || activeStage?.id === 'deploy') ? 'privacy-blur' : ''}`}
+                style={{ color: 'var(--accent-on-soft)' }}
+              >
                 {preparingSummary}
               </span>
             </div>
@@ -498,7 +507,7 @@ export const StudioPage: React.FC = () => {
             />
           </div>
           <div className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-            提示：首次配置需建立权重校验凭证并缓存依赖包，耗时可能较长请勿中断或关闭；完成后会自动保存在 Google Drive，后续重连或换卡通常只需 1～2 分钟。
+            提示：已改用 Colab 本地高速 SSD（支持 uv 极速安装），通常 1～2 分钟即可完成；权重校验凭证仍保存在 Google Drive，后续重连或换卡无需重复校验。
           </div>
         </div>
       ) : backendMode === 'live' && currentVerify && !currentVerify.passed ? (

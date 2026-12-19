@@ -164,7 +164,10 @@ export const ComputeStatusCard: React.FC = () => {
             })}
           </div>
 
-          <p className="text-[12px] leading-4" style={{ color: 'var(--text-secondary)' }}>
+          <p
+            className={`text-[12px] leading-4 ${privacyBlur ? 'privacy-blur' : ''}`}
+            style={{ color: 'var(--text-secondary)' }}
+          >
             {connectPhase.detail}
           </p>
 
@@ -244,7 +247,7 @@ export const ComputeStatusCard: React.FC = () => {
         <div className="flex items-center justify-between">
           <span style={{ color: 'var(--text-secondary)' }}>Drive 权重空间</span>
           <span
-            className="font-semibold tabular-nums"
+            className={`font-semibold tabular-nums ${privacyBlur && colab.driveTotalGb > 0 ? 'privacy-blur' : ''}`}
             style={{ color: colab.driveTotalGb > 0 ? 'var(--text-primary)' : 'var(--text-muted)' }}
           >
             {colab.driveTotalGb > 0
@@ -255,7 +258,10 @@ export const ComputeStatusCard: React.FC = () => {
 
         <div className="flex items-center justify-between">
           <span style={{ color: 'var(--text-secondary)' }}>剩余 CU 额度</span>
-          <span className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+          <span
+            className={`font-semibold tabular-nums ${privacyBlur ? 'privacy-blur' : ''}`}
+            style={{ color: 'var(--text-primary)' }}
+          >
             {colab.cuRemaining.toFixed(1)}
             <span className="ml-1 font-normal" style={{ color: 'var(--text-muted)' }}>
               ({isConnected ? `${colab.cuBurnRatePerHour}/h` : '待机 0/h'})

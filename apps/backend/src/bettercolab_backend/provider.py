@@ -1028,7 +1028,7 @@ print(json.dumps(data), flush=True)
                 await asyncio.shield(self._stop_ssh(proc, relay))
                 raise
 
-    async def _probe_forward(self) -> None:
+    async def _probe_forward_once(self) -> None:
         marker = secrets.token_hex(24)
         src = (
             "import json,socket,threading\n"
@@ -1066,6 +1066,27 @@ print(json.dumps(data), flush=True)
         finally:
             async with self._forward_lock:
                 await self._close_forward()
+
+    async def _probe_forward(self) -> None:
+        # Drive 挂载完成后若 SSH WebSocket 握手偶发瞬时超时，在当前实例上原地重试一次，
+        # 避免误拆已抢到且刚挂载完 Drive 的显卡实例；任何安全/主机密钥不符错误则立刻中止。
+        for attempt in range(2):
+            try:
+                await self._probe_forward_once()
+                return
+            except ProviderError as exc:
+                msg = str(exc)
+                security_failure = (
+                    "主机密钥不一致" in msg
+                    or "真实性探测" in msg
+                    or "已断开" in msg
+                    or "已切换" in msg
+                )
+                if attempt == 1 or security_failure:
+                    raise
+                self._kernel_ids.pop("mount", None)
+                await self._progress("SSH 回环验证遇到瞬时网络波动，正在当前已挂载实例上原地重试一次…")
+                await asyncio.sleep(2.0)
 
     async def stream_weight(self, remote_path: str, sink, offset: int, expected: int) -> None:
         """Stream a verified Drive file into a caller-owned private handle, with a hard byte limit."""

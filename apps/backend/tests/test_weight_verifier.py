@@ -96,12 +96,14 @@ def test_fast_receipt_skips_full_hash_catches_tamper_and_supports_deep(tmp_path,
     assert deep_events[0]["mode"] == "full"
 
 
-def test_build_install_script_includes_pip_cache_dir(models):
+def test_build_install_script_uses_local_ssd_cache_not_drive(models):
     manifest = models[0][0]
     script = build_install_script(manifest, manifest["variants"][0])
     assert 'pip_cache=/tmp/bettercolab-pip-cache' in script
-    assert '/content/drive/MyDrive/BetterColab/.pip-cache' in script
+    assert '/content/drive/MyDrive/BetterColab/.pip-cache' not in script
     assert '--cache-dir="$pip_cache"' in script
+    assert '--progress-bar=off' in script
+    assert 'uv pip install --no-config --python="$stage/venv/bin/python"' in script
 
 
 def test_per_file_receipt_persists_when_later_file_missing_and_chunk_progress(tmp_path, monkeypatch):

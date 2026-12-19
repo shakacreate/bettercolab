@@ -26,7 +26,7 @@ function stageBadge(status: PipelineStageStatus) {
 }
 
 export const DeployLogsPage: React.FC = () => {
-  const { pipeline, startDeploy, activeModel, activeVariant, logs, openVerifyDrawer } = useApp();
+  const { pipeline, startDeploy, activeModel, activeVariant, logs, openVerifyDrawer, privacyBlur } = useApp();
   const [levelFilter, setLevelFilter] = useState<'ALL' | LogEntry['level']>('ALL');
 
   const visibleLogs = logs.filter((l) => (levelFilter === 'ALL' ? true : l.level === levelFilter));
@@ -140,7 +140,10 @@ export const DeployLogsPage: React.FC = () => {
                     {stage.label}
                   </div>
 
-                  <div className="text-[13px] leading-snug md:min-h-[36px]" style={{ color: 'var(--text-secondary)' }}>
+                  <div
+                    className={`text-[13px] leading-snug md:min-h-[36px] ${privacyBlur && stage.message ? 'privacy-blur' : ''}`}
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
                     {stage.message ?? '排队等待上一阶段完成'}
                   </div>
 
@@ -236,7 +239,7 @@ export const DeployLogsPage: React.FC = () => {
                 {entry.level}
               </span>
               <span className="text-sky-300 shrink-0">[{entry.source}]</span>
-              <span className="break-all">{entry.message}</span>
+              <span className={`break-all ${privacyBlur ? 'privacy-blur' : ''}`}>{entry.message}</span>
             </div>
           ))}
         </div>

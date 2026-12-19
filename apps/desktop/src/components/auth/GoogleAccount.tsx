@@ -71,7 +71,7 @@ export function GoogleAccountCard() {
       </div>
 
       <div
-        className={`truncate text-[14px] ${privacyBlur && auth.authenticated ? 'privacy-blur' : ''}`}
+        className={`truncate text-[14px] ${privacyBlur && Boolean(auth.email) ? 'privacy-blur' : ''}`}
         style={{ color: 'var(--text-secondary)' }}
       >
         {authBusy ? '授权处理中…' : auth.authenticated ? auth.email || '已绑定' : auth.email ? '重启后待确认绑定' : '尚未绑定'}
@@ -185,7 +185,7 @@ export function GoogleAccountDialog() {
       </h2>
 
       <div className="my-4 grid gap-3">
-        <p className={auth.authenticated && privacyBlur ? 'privacy-blur font-semibold' : 'font-semibold'}>
+        <p className={Boolean(auth.email) && privacyBlur ? 'privacy-blur font-semibold' : 'font-semibold'}>
           {auth.authenticated ? `已绑定：${auth.email || 'Google 账号'}` : restore ? '检测到已保存的账号。重启后请点一次「确认绑定」以恢复当前会话。' : '当前没有绑定 Google 账号。'}
         </p>
 
