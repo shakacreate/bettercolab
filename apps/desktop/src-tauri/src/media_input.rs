@@ -16,6 +16,7 @@ fn signature(bytes: &[u8], kind: &str) -> Option<&'static str> {
         "image" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Some(".png"),
         "image" if bytes.starts_with(&[0xff,0xd8,0xff]) => Some(".jpg"),
         "image" if bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" => Some(".webp"),
+        "video" if &bytes[4..8] == b"ftyp" => Some(".mp4"),
         "audio" if bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WAVE" => Some(".wav"),
         "audio" if bytes.starts_with(b"fLaC") => Some(".flac"),
         "audio" if bytes.starts_with(b"OggS") => Some(".ogg"),
@@ -37,7 +38,7 @@ fn plain_dir(path: &Path) -> Result<(), String> {
 pub fn stage_input(app: AppHandle, state: State<'_,StagedInputs>, request: Request<'_>) -> Result<String,String> {
     let InvokeBody::Raw(bytes) = request.body() else { return Err("素材必须是所选择文件的字节。".into()); };
     let kind=request.headers().get("x-bc-media-kind").and_then(|v| v.to_str().ok()).unwrap_or("");
-    let suffix=signature(bytes,kind).ok_or("图片支持 PNG、JPEG、WebP，音频支持 WAV、FLAC、OGG、MP3；每份最大 16 MiB。")?;
+    let suffix=signature(bytes,kind).ok_or("图片支持 PNG、JPEG、WebP，音频支持 WAV、FLAC、OGG、MP3；视频支持 MP4；每份最大 16 MiB。")?;
     let mut owned=state.0.lock().map_err(|_|"暂存目录繁忙。")?;
     let base=app.path().app_cache_dir().map_err(|_|"无法定位应用缓存目录。")?;
     plain_dir(&base)?;

@@ -10,12 +10,13 @@ from bettercolab_backend.recipe_manager import RecipeError, RecipeManager, is_sa
 from conftest import CONTRACT_ROOT
 
 
-def test_catalog_preserves_all_five_templates():
+def test_catalog_preserves_all_templates():
     catalog = RecipeManager(CONTRACT_ROOT)
     templates = catalog.list_manifests()
     assert catalog.rejected == []
     assert [item["id"] for item in templates] == [
         "minimax-h3", "wan-2.1", "qwen-image-2.1", "flux-1-dev", "cosyvoice-2",
+        "wan-2.2", "wan-2.2-14b", "flux-2-klein", "flux-kontext", "ace-step-1.5",
     ]
     assert {item["recipeStatus"] for item in templates} == {"template_needs_pin"}
     assert is_safe_model_id("wan-2.1")

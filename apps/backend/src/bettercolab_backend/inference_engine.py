@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import httpx
 
+from . import chain
 from .gallery_manager import Artifact, EXTENSIONS
 from .models import GenerationJob
 from .ws_hub import now_iso, sanitize_log
@@ -48,7 +49,7 @@ def _parameters(task, params, gpu):
         if key not in values:
             continue
         kind, value = field["type"], values[key]
-        if kind in ("text", "textarea", "image", "audio"):
+        if kind in ("text", "textarea", "image", "audio", "video"):
             valid = isinstance(value, str)
         elif kind in ("number", "slider"):
             valid = type(value) in (int, float) and abs(value) < 1e100 and math.isfinite(value)
@@ -63,11 +64,23 @@ def _parameters(task, params, gpu):
             valid = kind == "switch" and isinstance(value, bool)
         if not valid:
             raise ValueError(f"参数类型、范围或选项不匹配：{key}")
+    if task["id"] == "flf2v" and not (values.get("firstFrame") or values.get("lastFrame")):
+        raise ValueError("请至少选择首帧或尾帧。")
+    if task["id"] == "ref2v" and not any(values.get(k) for k in ("refImage", "refAudio", "refVideo")):
+        raise ValueError("请选择至少一种参考素材。")
     seed = values.get("seed", -1)
     if type(seed) is not int or not -1 <= seed < 2**63:
         raise ValueError("seed 必须为 -1 或非负 63 位整数。")
     values["seed"] = secrets.randbits(32) if seed == -1 else seed
     return values
+
+
+class RemoteJobFailed(RuntimeError):
+    """远端历史已确认失败，允许按排程跳过。"""
+
+
+class SubmissionUnconfirmed(RuntimeError):
+    """提交请求发出后未能确认结果，禁止自动重复提交。"""
 
 
 class JobManager:
@@ -79,35 +92,155 @@ class JobManager:
         self._cancel_requested = False
         self._cancel_lock = asyncio.Lock()
 
+        self._worker = None
+        self._pending = {}
+        self._running = None
+        self.paused = self.pause_on_error = self.auto_disconnect = False
+        self.releasing = False
+        self._outputs = []
+        self._unsafe = False
+        self.recovery = ""
+        self._finishing = False
+
     @property
     def busy(self):
-        return self._active is not None and not self._active.done()
+        return bool(self._pending or self._running or self.releasing or self._finishing)
 
-    async def submit(self, manifest, variant, task_id, params, config, backup_to_drive=None):
-        if self.busy:
-            raise RuntimeError("已有生成任务，请等待完成后重试。")
+    def snapshot(self):
+        return {"paused": self.paused, "pauseOnError": self.pause_on_error,
+                "autoDisconnect": self.auto_disconnect, "pending": list(self._pending),
+                "releasing": self.releasing, "recovery": self.recovery}
+
+    async def _notify(self):
+        await self.hub.publish("queue.updated", self.snapshot())
+
+    def _kick(self):
+        if self._worker is None or self._worker.done():
+            self._worker = asyncio.create_task(self._schedule())
+
+    async def change(self, *, paused=None, pauseOnError=None, autoDisconnect=None, pending=None):
+        if self.releasing:
+            raise RuntimeError("正在释放实例，请稍候。")
+        if pending is not None:
+            if len(pending) != len(self._pending) or set(pending) != self._pending.keys():
+                raise ValueError("排队项已改变，请刷新后再调整。")
+            for i, key in enumerate(pending):
+                job = self.jobs[key]
+                if job.segment and any(self.jobs[prev].batchId == job.batchId and
+                                       self.jobs[prev].segment > job.segment for prev in pending[:i]):
+                    raise ValueError("连续分镜必须保持原有顺序。")
+            self._pending = {key: self._pending[key] for key in pending}
+        if paused is not None:
+            self.paused = paused
+        if pauseOnError is not None:
+            self.pause_on_error = pauseOnError
+        if autoDisconnect is not None:
+            self.auto_disconnect = autoDisconnect
+        if self._pending:
+            self._kick()
+        await self._notify()
+        return self.snapshot()
+
+    async def submit(self, manifest, variant, task_id, params, config, backup_to_drive=None,
+                     *, count=1, autoDisconnect=None, pauseOnError=None, shots=None, redrawId=None):
+        if self.releasing or self._finishing:
+            raise RuntimeError("队列正在结束，请刷新实例状态。")
+        if not 1 <= count <= 64:
+            raise ValueError("单次抽卡次数应在 1 至 64 之间。")
         current = getattr(self.engine, "current", (manifest["id"], variant["id"]))
         if current != (manifest["id"], variant["id"]):
             raise RuntimeError("当前引擎与请求的模型或变体不符。")
         task = next((t for t in manifest["tasks"] if t["id"] == task_id), None)
-        if task is None:
+        if task is None or task.get("variantId", variant["id"]) != variant["id"]:
             raise ValueError("配方不包含此任务。")
         cfg = config if isinstance(config, dict) else config.model_dump()
         backup = cfg["backupToDrive"] and backup_to_drive is not False
-        job = GenerationJob(
-            id=uuid4().hex, modelId=manifest["id"], variantId=variant["id"],
-            taskId=task_id, outputType=task["outputType"], status="queued",
-            progress=0.0, params=_parameters(task, params, getattr(self.engine, "gpu", "")),
-            createdAt=now_iso(),
-        )
-        self._remote = None
-        self._cancel_requested = False
-        self.jobs[job.id] = job
-        self._active = asyncio.create_task(self._run(job, manifest, cfg["localOutputDir"], backup))
-        return job.model_copy(deep=True)
+        batch = uuid4().hex
+        if shots or redrawId:
+            chain.require_ffmpeg()
+            if (manifest["id"] != "minimax-h3" or task_id not in {"t2v", "i2v"} or count != 1
+                    or (shots and redrawId)):
+                raise ValueError("分镜链仅支持 MiniMax H3 文生或首帧视频，单次一条链。")
+        if redrawId:
+            item = next((i for i in self.gallery.list_items(cfg["localOutputDir"]) if i.id == redrawId), None)
+            if not item or not item.segment or (item.modelId, item.variantId, item.taskId) != (*current, task_id):
+                raise ValueError("找不到匹配的原始分镜。")
+            batch, params = item.batchId, {**item.params, "seed": -1}
+        if shots:
+            count = len(shots)
+        seeds = secrets.SystemRandom().sample(range(2**32), count) if count > 1 else [None]
+        created = []
+        for number, seed in enumerate(seeds, 1):
+            values = dict(params) if seed is None else {**params, "seed": seed}
+            extra = {}
+            if shots:
+                shot = shots[number - 1]
+                if not shot["prompt"].strip():
+                    raise ValueError("每段分镜需填写提示词。")
+                extra = {"segment": number, "segmentCount": count}
+                if number > 1:
+                    task = next(t for t in manifest["tasks"] if t["id"] == "i2v")
+                    values = {k: values[k] for k in ("resolution", "withAudio", "seed") if k in values}
+                    values["firstFrame"] = "等待上一段尾帧"
+                values["prompt"] = "，".join(filter(None, [params.get("prompt"), shot["prompt"],
+                                                        shot.get("camera"), shot.get("sound")]))
+                values["durationSec"] = shot["durationSec"]
+            elif redrawId:
+                extra = {"segment": item.segment, "segmentCount": item.segmentCount}
+            created.append(GenerationJob(
+                id=uuid4().hex, batchId=batch, modelId=manifest["id"], variantId=variant["id"],
+                **extra, taskId=task["id"], outputType=task["outputType"], status="queued",
+                progress=0.0, params=_parameters(task, values, getattr(self.engine, "gpu", "")),
+                createdAt=now_iso(),
+            ))
+        # 整批先校验再入队，中间不让出事件循环。
+        for job in created:
+            self.jobs[job.id] = job
+            self._pending[job.id] = (job, manifest, cfg["localOutputDir"], backup)
+        receipt = created[0].model_copy(deep=True)
+        await self.change(autoDisconnect=autoDisconnect, pauseOnError=pauseOnError)
+        return receipt
+
+    async def _schedule(self):
+        while self._pending and not self.paused:
+            key = next(iter(self._pending))
+            args = self._pending.pop(key)
+            self._running = job = args[0]
+            self._cancel_requested = False
+            self._active = asyncio.create_task(self._run(*args))
+            await self._notify()
+            await self._active
+            async with self._cancel_lock:
+                self._running = self._active = None
+            if job.status == "completed":
+                self._outputs.append(job.localOutputPath)
+            if job.status == "failed" and self.pause_on_error and self._pending:
+                self.paused = True
+            await self._notify()
+        if self._pending:
+            return
+        self._finishing = True
+        try:
+            if self.auto_disconnect:
+                self.auto_disconnect = False
+                self.releasing = True
+                await self._notify()
+                if self._unsafe or not self._outputs or not all(p and Path(p).is_file() and Path(p).stat().st_size
+                                           for p in self._outputs):
+                    await self.hub.log("ERROR", "jobs", "成品回传未确认，已阻止自动释放。请核对计费并手动断开。")
+                else:
+                    await self.engine.runtime.disconnect()
+        except Exception as exc:
+            await self.hub.log("ERROR", "jobs", f"未确认自动释放，请检查计费并手动断开：{exc}")
+        finally:
+            self._outputs.clear()
+            self.releasing = self._finishing = False
+            self._worker = None
+            await self._notify()
 
     async def _run(self, job, manifest, directory, backup):
         runtime = getattr(self.engine, "runtime", None)
+        receipt = None
 
         async def progress(percent, label="推理中", eta=None):
             job.progress = max(job.progress, min(float(percent), 100.0))
@@ -123,8 +256,18 @@ class JobManager:
             if self._cancel_requested:
                 raise asyncio.CancelledError
             job.status = "running"
+            if job.segment and job.segment > 1:
+                await progress(1, "提取上一段尾帧")
+                job.params["firstFrame"] = await chain.last_frame(self.gallery, directory, job)
+                if self._cancel_requested:
+                    raise asyncio.CancelledError
             await progress(1, "提交推理")
             self._remote = await self.engine.submit_job(job.taskId, job.params)
+            try:
+                from .recovery import remember
+                receipt = remember(self.engine, job, self._remote)
+            except Exception:
+                await self.hub.log("WARN", "jobs", "无法写入恢复记录，请保持应用运行直至成品回传。")
             if self._cancel_requested:
                 await self.engine.cancel_job(self._remote)
                 raise asyncio.CancelledError
@@ -136,6 +279,12 @@ class JobManager:
             job.status = "downloading_result"
             await progress(95, "回传本地")
             item = await self.gallery.save(self.engine, artifact, job, manifest, directory, backup, self.hub)
+            if job.segment and job.segment == job.segmentCount:
+                await progress(99, "无损拼接分镜")
+                try:
+                    await chain.stitch(self.gallery, directory, job.batchId)
+                except Exception as exc:
+                    await self.hub.log("ERROR", "jobs", f"分段已保存，自动拼接失败，可在画廊重试：{exc}")
             job.status = "completed"
             await progress(100, "已保存")
             event = {"jobId": job.id, "localOutputPath": item.localPath}
@@ -146,6 +295,15 @@ class JobManager:
             job.status = "cancelled"
             await progress(job.progress, "已取消")
         except Exception as exc:
+            # 断网或回执丢失时，远端可能仍在生成，不能把空队列视为安全释放凭据。
+            uncertain = isinstance(exc, SubmissionUnconfirmed) or (
+                self._remote is not None and not isinstance(exc, RemoteJobFailed)
+            )
+            if uncertain or job.status == "downloading_result":
+                self._unsafe = True
+            if uncertain:
+                self.paused = True
+                await self.hub.log("WARN", "jobs", "远端任务状态未知，已暂停后续排程并阻止队列自动断卡。请核对任务和计费，闲置保护仍有效。")
             if self._cancel_requested:
                 job.status = "cancelled"
                 await progress(job.progress, "已取消")
@@ -156,47 +314,82 @@ class JobManager:
                 await self.hub.log("ERROR", "inference", f"{job.id}: {job.errorMessage}")
         finally:
             self._remote = None
+            if receipt and (job.status in {"completed", "cancelled"} or
+                            (job.status == "failed" and not self._unsafe)):
+                with suppress(OSError):
+                    receipt.unlink(missing_ok=True)
             if runtime is not None:
                 runtime.end_activity()
 
     async def cancel(self, job_id):
         async with self._cancel_lock:
-            await self._cancel(job_id)
-
-    async def _cancel(self, job_id):
-        job = self.jobs[job_id]
-        if job.status == "cancelled":
-            return
-        if job.status not in {"queued", "running"}:
-            raise RuntimeError("无法取消已经完成或正在回传的任务。")
-        active = self._active
-        self._cancel_requested = True
-        if self._remote is not None:
-            try:
-                await self.engine.cancel_job(self._remote)
-            except Exception:
-                self._cancel_requested = False
-                raise
-            if not active.done():
-                active.cancel()
-        await asyncio.shield(active)
+            job = self.jobs[job_id]
+            if job.status == "cancelled":
+                return
+            if job_id in self._pending:
+                del self._pending[job_id]
+                job.status, job.stepLabel = "cancelled", "已取消排队"
+                self._kick()
+                await self._notify()
+                return
+            if job is not self._running or job.status not in {"queued", "running"}:
+                raise RuntimeError("无法取消已经完成或正在回传的任务。")
+            self._cancel_requested = True
+            if self._remote is not None:
+                try:
+                    await self.engine.cancel_job(self._remote)
+                except Exception:
+                    self._cancel_requested = False
+                    raise
+                if not self._active.done():
+                    self._active.cancel()
+            await asyncio.shield(self._active)
+        if not self._pending:
+            await self.drain()
 
     async def drain(self):
-        if self._active is not None:
-            await asyncio.shield(self._active)
+        if self._worker is not None:
+            await asyncio.shield(self._worker)
+
+    def reset_session(self):
+        self.auto_disconnect = self.paused = False
+        for key in self._pending:
+            self.jobs[key].status = "cancelled"
+        self._pending.clear()
+        self._outputs.clear()
+        self._unsafe = False
 
     async def close(self):
-        if self.busy:
-            latest = next(reversed(self.jobs.values()))
-            if latest.status in {"queued", "running"}:
-                with suppress(Exception):
-                    await asyncio.wait_for(self.cancel(latest.id), timeout=12)
-            if self.busy:
-                try:
-                    await asyncio.wait_for(self.drain(), timeout=15)
-                except TimeoutError:
+        self.reset_session()
+        if self._running and self._running.status in {"queued", "running"}:
+            with suppress(Exception):
+                await asyncio.wait_for(self.cancel(self._running.id), timeout=12)
+        if self._worker:
+            try:
+                await asyncio.wait_for(self.drain(), timeout=15)
+            except TimeoutError:
+                if self._active:
                     self._active.cancel()
-                    await asyncio.gather(self._active, return_exceptions=True)
+                await self.drain()
+
+
+async def _forward_with_backoff(runtime):
+    """仅重试转发握手，绝不重放远程启动命令或重新申请实例。"""
+    provider = runtime.provider
+    epoch = getattr(runtime, "_generation", None)
+    for delay in (6, 15, None):
+        if provider is not runtime.provider or epoch != getattr(runtime, "_generation", None):
+            raise RuntimeError("原实例已断开，已停止隧道重试。")
+        try:
+            return await provider.forward(8188)
+        except Exception as exc:
+            message = str(exc).lower()
+            if (not delay or re.search(r"主机密钥|真实性|不一致|不符|已断开|已切换|安全|host[ _-]?key|identification|permission denied|fingerprint", message)
+                    or not re.search(r"\b(?:ws=timeout|http[= ]429)\b", message)):
+                raise
+            if hasattr(runtime, "hub"):
+                await runtime.hub.log("WARN", "deploy", f"SSH 握手限流或超时，{delay} 秒后在当前实例重试。")
+            await asyncio.sleep(delay)
 
 
 class _TunnelAdapter(EngineAdapter):
@@ -229,7 +422,7 @@ class _TunnelAdapter(EngineAdapter):
             provider = self.runtime.provider
             if force and hasattr(provider, "reset_forward"):
                 await provider.reset_forward()
-            new_port = await provider.forward(8188)
+            new_port = await _forward_with_backoff(self.runtime)
             if new_port != self.port or self.http is None:
                 old_http = self.http
                 self.port = new_port
@@ -268,7 +461,7 @@ class _TunnelAdapter(EngineAdapter):
             raise RuntimeError("未收到远端进程与显存基线。")
         self.pid, self.baseline = map(int, match.groups())
         try:
-            self.port = await provider.forward(8188)
+            self.port = await _forward_with_backoff(self.runtime)
             self.http = self._make_http(self.port)
             async with asyncio.timeout(300):
                 for attempt in range(300):
@@ -342,10 +535,17 @@ class _TunnelAdapter(EngineAdapter):
     async def submit_job(self, task_id, params):
         task = next(t for t in self.manifest["tasks"] if t["id"] == task_id)
         data = await self.build_request(task, params)
-        result = (await self._post("/prompt", data)).json()
-        ticket = result.get("prompt_id", "")
+        try:
+            result = (await self._post("/prompt", data)).json()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code < 500 and exc.response.status_code != 408:
+                raise
+            raise SubmissionUnconfirmed("提交结果未知，请核对远端队列，避免重复生成。") from exc
+        except (httpx.TransportError, TimeoutError, ValueError) as exc:
+            raise SubmissionUnconfirmed("提交结果未知，请核对远端队列，避免重复生成。") from exc
+        ticket = result.get("prompt_id", "") if isinstance(result, dict) else ""
         if not isinstance(ticket, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,160}", ticket):
-            raise RuntimeError("引擎未返回有效任务 ID。")
+            raise SubmissionUnconfirmed("引擎未返回有效任务 ID。")
         self._ticket[ticket] = task["outputType"]
         return ticket
 
@@ -407,7 +607,7 @@ class _TunnelAdapter(EngineAdapter):
                     if record:
                         status = record.get("status", {})
                         if status.get("status_str") in {"error", "cancelled", "failed"}:
-                            raise RuntimeError("远端任务失败或中断。请核对模型、显存以及锁定版本。")
+                            raise RemoteJobFailed("远端任务失败或中断。请核对模型、显存以及锁定版本。")
                         if status.get("completed") is True or status.get("status_str") == "success":
                             return self._artifact(record["outputs"], kind)
                     await asyncio.sleep(0.7)
@@ -533,13 +733,13 @@ class ComfyUIAdapter(_TunnelAdapter):
             raise RuntimeError("当前任务缺少与锁定模型匹配的推理图。")
         bound = dict(params)
         for field in task["inputs"]:
-            if field["type"] not in ("image", "audio") or field["key"] not in bound:
+            if field["type"] not in ("image", "audio", "video") or not bound.get(field["key"]):
                 continue
             source = Path(bound[field["key"]]).expanduser()
             suffix = source.suffix.lower()
             if (not source.is_absolute() or source.is_symlink() or not source.is_file()
                     or suffix not in EXTENSIONS[field["type"]] or source.stat().st_size > 128 << 20):
-                raise ValueError("请输入有效的本地图片或音频文件绝对路径（上限 128 MiB）。")
+                raise ValueError("请输入有效的本地图片、视频或音频文件绝对路径（上限 128 MiB）。")
             with source.open("rb") as content:
                 reply = await self.http.post("/upload/image", files={"image": (uuid4().hex + suffix, content)})
                 name = reply.raise_for_status().json()["name"]

@@ -72,7 +72,7 @@ export const GPU_TIER_SPECS: Record<
 export const CATALOG_MODELS = bundledCatalog.models as ModelManifest[];
 
 // 仅以下模型已内置可信 ComfyUI API 推理图，支持首版单场景端到端部署出片。
-export const BUILTIN_WORKFLOW_MODEL_IDS = new Set(['minimax-h3', 'wan-2.1', 'qwen-image-2.1', 'flux-1-dev']);
+export const BUILTIN_WORKFLOW_MODEL_IDS = new Set(['minimax-h3', 'wan-2.1', 'qwen-image-2.1', 'flux-1-dev', 'wan-2.2', 'wan-2.2-14b', 'flux-2-klein', 'flux-kontext', 'ace-step-1.5']);
 
 export function hasBuiltinWorkflow(modelId: string): boolean {
   return BUILTIN_WORKFLOW_MODEL_IDS.has(modelId);

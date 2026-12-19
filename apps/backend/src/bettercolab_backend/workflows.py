@@ -9,6 +9,7 @@ not a UI workflow. A supplied graph overrides the built-in one for that task.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from pathlib import Path
 
 from .recipe_manager import _PIN, _atom, is_safe_model_id
@@ -78,10 +79,110 @@ def _minimax_h3_graph(variant: dict, task_id: str) -> dict | None:
     return graph
 
 
+def _wan22(large, edit):
+    graph = {
+        "1": node("UNETLoader", unet_name="$file.high" if large else "$file.dit", weight_dtype="default"),
+        "2": node("CLIPLoader", clip_name="$file.umt5", type="wan", device="default"),
+        "3": node("VAELoader", vae_name="$file.vae"),
+        "4": node("CLIPTextEncode", clip=["2", 0], text="$param.prompt"),
+        "5": node("CLIPTextEncode", clip=["2", 0], text="模糊，过曝，低质量，静止"),
+        "8": node("VAEDecode", samples=["7", 0], vae=["3", 0]),
+        "9": node("CreateVideo", images=["8", 0], fps=16.0 if large else 24.0),
+        "10": node("SaveVideo", video=["9", 0], filename_prefix="BetterColab", format="mp4", codec="h264"),
+        "11": node("ModelSamplingSD3", model=["1", 0], shift=5.0 if large else 8.0),
+    }
+    common = dict(positive=["4", 0], negative=["5", 0], steps="$param.steps", scheduler="simple")
+    if large:
+        graph["6"] = node("EmptyHunyuanLatentVideo", width="$width", height="$height",
+                          length="$frames16", batch_size=1)
+        graph["12"] = node("UNETLoader", unet_name="$file.low", weight_dtype="default")
+        graph["13"] = node("ModelSamplingSD3", model=["12", 0], shift=5.0)
+        common.update(noise_seed="$param.seed", cfg=3.5, sampler_name="euler")
+        graph["14"] = node("KSamplerAdvanced", **common, model=["11", 0], latent_image=["6", 0],
+                           add_noise="enable", start_at_step=0, end_at_step="$half",
+                           return_with_leftover_noise="enable")
+        graph["7"] = node("KSamplerAdvanced", **common, model=["13", 0], latent_image=["14", 0],
+                          add_noise="disable", start_at_step="$half", end_at_step="$param.steps",
+                          return_with_leftover_noise="disable")
+    else:
+        graph["6"] = node("Wan22ImageToVideoLatent", vae=["3", 0], width="$width", height="$height",
+                          length="$frames24", batch_size=1)
+        if edit:
+            graph["15"] = node("LoadImage", image="$param.firstFrame")
+            graph["6"]["inputs"]["start_image"] = ["15", 0]
+        graph["7"] = node("KSampler", **common, model=["11", 0], latent_image=["6", 0],
+                          sampler_name="uni_pc", seed="$param.seed", cfg=5.0, denoise=1.0)
+    return graph
+
+
+def _flux_edit(klein, edit):
+    graph = {
+        "1": node("UNETLoader", unet_name="$file.dit", weight_dtype="default"),
+        "3": node("VAELoader", vae_name="$file.vae"),
+        "4": node("CLIPTextEncode", clip=["2", 0], text="$param.prompt"),
+        "5": node("ConditioningZeroOut", conditioning=["4", 0]),
+        "8": node("VAEDecode", samples=["7", 0], vae=["3", 0]),
+        "9": node("SaveImage", images=["8", 0], filename_prefix="BetterColab"),
+    }
+    if edit:
+        graph["10"] = node("LoadImage", image="$param.refImage")
+        graph["11"] = node("FluxKontextImageScale", image=["10", 0])
+        graph["12"] = node("VAEEncode", pixels=["11", 0], vae=["3", 0])
+        graph["13"] = node("ReferenceLatent", conditioning=["4", 0], latent=["12", 0])
+    if klein:
+        graph["2"] = node("CLIPLoader", clip_name="$file.text", type="flux2", device="default")
+        graph["6"] = node("EmptyFlux2LatentImage", width="$width", height="$height", batch_size=1)
+        if edit:
+            graph["14"] = node("ReferenceLatent", conditioning=["5", 0], latent=["12", 0])
+        graph["15"] = node("CFGGuider", model=["1", 0], positive=["13" if edit else "4", 0],
+                           negative=["14" if edit else "5", 0], cfg=1.0)
+        graph["16"] = node("Flux2Scheduler", steps="$param.steps", width="$width", height="$height")
+        graph["17"] = node("KSamplerSelect", sampler_name="euler")
+        graph["18"] = node("RandomNoise", noise_seed="$param.seed")
+        graph["7"] = node("SamplerCustomAdvanced", noise=["18", 0], guider=["15", 0],
+                          sampler=["17", 0], sigmas=["16", 0], latent_image=["6", 0])
+    else:
+        graph["2"] = node("DualCLIPLoader", clip_name1="$file.clip", clip_name2="$file.t5",
+                          type="flux", device="default")
+        graph["6"] = node("FluxGuidance", conditioning=["13", 0], guidance=2.5)
+        graph["7"] = node("KSampler", model=["1", 0], seed="$param.seed", steps="$param.steps",
+                          cfg=1.0, sampler_name="euler", scheduler="simple", positive=["6", 0],
+                          negative=["5", 0], latent_image=["12", 0], denoise=1.0)
+    return graph
+
+
+def _ace():
+    return {
+        "1": node("CheckpointLoaderSimple", ckpt_name="$file.ace"),
+        "2": node("TextEncodeAceStepAudio1.5", clip=["1", 1], tags="$param.prompt",
+                  lyrics="$param.lyrics", seed="$param.seed", bpm="$param.bpm", duration="$param.durationSec",
+                  timesignature="4", language="$param.language", keyscale="C major", generate_audio_codes=True,
+                  cfg_scale=2.0, temperature=0.85, top_p=0.9, top_k=0, min_p=0.0),
+        "3": node("ModelSamplingAuraFlow", model=["1", 0], shift=3.0),
+        "4": node("ConditioningZeroOut", conditioning=["2", 0]),
+        "5": node("EmptyAceStep1.5LatentAudio", seconds="$param.durationSec", batch_size=1),
+        "6": node("KSampler", model=["3", 0], seed="$param.seed", steps="$param.steps", cfg=1.0,
+                  sampler_name="euler", scheduler="simple", positive=["2", 0], negative=["4", 0],
+                  latent_image=["5", 0], denoise=1.0),
+        "7": node("VAEDecodeAudio", samples=["6", 0], vae=["1", 2]),
+        "8": node("SaveAudio", audio=["7", 0], filename_prefix="BetterColab"),
+    }
+
+
 def _built_in(mid, variant, task_id):
     # Standard Comfy core nodes; no invented node names for custom repositories.
     files = {f["role"]: "$file." + f["id"] for f in variant["files"]}
     mid = _BUILTIN_ALIASES.get(mid, mid)
+    if mid == "wan-2.2" and task_id in {"t2v", "i2v"}:
+        return _wan22(False, task_id == "i2v")
+    if (mid, task_id) == ("wan-2.2-14b", "t2v"):
+        return _wan22(True, False)
+    if mid == "flux-2-klein" and task_id in {"t2i", "i2i"}:
+        return _flux_edit(True, task_id == "i2i")
+    if (mid, task_id) == ("flux-kontext", "i2i"):
+        return _flux_edit(False, True)
+    if (mid, task_id) == ("ace-step-1.5", "t2a"):
+        return _ace()
     if mid == "minimax-h3":
         return _minimax_h3_graph(variant, task_id)
     if mid not in {"wan-2.1", "qwen-image-2.1", "flux-1-dev"}:
@@ -191,6 +292,11 @@ def load_graphs(root: Path, manifest: dict, variant: dict) -> dict:
         task_id = task["id"]
         if not _atom(task_id):
             raise ValueError("工作流任务标识无效。")
+        if task_id.startswith("import-"):
+            if task.get("variantId") == vid:
+                from .workflow_import import read_import
+                _, result[task_id] = read_import(root, manifest, variant, task_id)
+            continue
         path = base / f"{task_id}.json"
         if path.is_file():
             graph = json.loads(path.read_text(encoding="utf-8"))
@@ -226,10 +332,40 @@ def compile_graph(graph, variant, params):
     values.setdefault("$width32", 960)
     values.setdefault("$height32", 544)
     duration = max(1, int(params.get("durationSec", 5)))
+    values["$frames16"] = duration * 16 + 1
+    values["$frames24"] = duration * 24 + 1
+    values["$half"] = int(params.get("steps", 20)) // 2
     values["$h3_length"] = 5 + ((24 * duration - 5 + 16) // 17) * 17
     values["$h3_steps"] = int(params.get("steps", 24))
     raw_prompt = str(params.get("prompt", "")).strip()
-    values["$h3_ref_prompt"] = raw_prompt if "<Picture 1>" in raw_prompt else f"<Picture 1> {raw_prompt}".strip()
+    graph = deepcopy(graph)
+    condition = graph.get("5", {})
+    if condition.get("class_type") == "MiniMaxH3ImageToVideo" and "16" in graph:
+        for key, slot, link in (("firstFrame", "15", "first_frame"), ("lastFrame", "16", "last_frame")):
+            if not params.get(key):
+                graph.pop(slot, None)
+                condition["inputs"].pop(link, None)
+    if condition.get("class_type") == "MiniMaxH3ReferenceToVideo":
+        inputs = condition["inputs"]
+        if not params.get("refImage"):
+            graph.pop("15", None)
+            inputs.pop("ref_images.ref_image_1", None)
+        if params.get("refVideo"):
+            graph["17"] = node("LoadVideo", file="$param.refVideo")
+            graph["18"] = node("GetVideoComponents", video=["17", 0])
+            inputs["ref_videos.ref_video_1"] = ["18", 0]
+        if params.get("refAudio"):
+            graph["19"] = node("LoadAudio", audio="$param.refAudio")
+            inputs["ref_audios.ref_audio_1"] = ["19", 0]
+        for key, alias, tag in (("refImage", "@Image1", "<Picture 1>"),
+                                ("refVideo", "@Video1", "<Video 1>"), ("refAudio", "@Audio1", "<Audio 1>")):
+            if params.get(key):
+                raw_prompt = raw_prompt.replace(alias, tag)
+                if tag not in raw_prompt:
+                    raw_prompt = f"{tag} {raw_prompt}".strip()
+            elif alias in raw_prompt:
+                raise ValueError(f"引用 {alias} 前请上传对应素材。")
+    values["$h3_ref_prompt"] = raw_prompt
 
     placeholders = {"$width", "$height", "$width32", "$height32", "$h3_length", "$h3_steps", "$h3_ref_prompt"}
 

@@ -18,8 +18,18 @@ import { StudioPage } from './pages/StudioPage';
 import { AppProvider, useApp } from './store/AppContext';
 
 const MainShell: React.FC = () => {
-  const { navPage, toast, dismissToast, cleanupTarget, accountOpen, backendMode, colab, cancellingConnection } = useApp();
+  const { queue, jobs, navPage, toast, dismissToast, cleanupTarget, accountOpen, backendMode, colab, cancellingConnection } = useApp();
   const [mobileComputeOpen, setMobileComputeOpen] = useState(false);
+
+  const active = jobs.some(j => ['running', 'queued', 'downloading_result'].includes(j.status));
+  React.useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return;
+    let stale = false;
+    void import('@tauri-apps/api/core').then(({invoke}) => {
+      if (!stale) return invoke('protect_active_job', { active });
+    }).catch(() => {});
+    return () => { stale = true; };
+  }, [active]);
 
   return (
     <div
@@ -31,6 +41,7 @@ const MainShell: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0 h-full">
         <MobileHeader onOpenCompute={() => setMobileComputeOpen(true)} />
         <TopHeader />
+        {queue.recovery && <div role="status" className="px-5 py-3 text-sm bg-amber-100 text-amber-950">{queue.recovery}</div>}
 
         <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-6 md:pb-6 select-text">
           {navPage === 'studio' && <StudioPage />}

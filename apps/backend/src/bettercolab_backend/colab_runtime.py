@@ -282,6 +282,7 @@ class RuntimeManager:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
             self._poll = self._attempt = self._account_task = None
+            was_connected = self._state == "connected"
             try:
                 # Idempotent: also reconciles unknown results for our own nbh.
                 await self.provider.disconnect()
@@ -305,7 +306,8 @@ class RuntimeManager:
                     await self.hub.log("WARN", "colab", "实例已释放，但本地推理状态清理失败。")
             await self.hub.log("WARN" if idle_only else "INFO", "colab", (
                 "Colab 实例超过闲置时限，已自动释放。"
-                if idle_only else "Colab 实例已断开并释放。"
+                if idle_only else "Colab 实例已断开并释放。" if was_connected
+                else "本地连接状态已重置。其他会话可能仍在计费，请在 Colab 管理会话中核对。"
             ))
             return self._snapshot()
         finally:

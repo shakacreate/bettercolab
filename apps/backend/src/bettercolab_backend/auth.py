@@ -204,7 +204,7 @@ class AuthManager:
                 except Exception:
                     pass
                 raise ProviderError("Google 已撤销或过期了登录授权，请重新登录。") from None
-            raise ProviderError("Google 拒绝 OAuth 令牌请求，请检查客户端与 Colab 权限。") from None
+            raise ProviderError("Google 拒绝 OAuth 令牌请求，请核对桌面应用客户端、测试用户名单及 Colab 权限。") from None
         except (httpx.HTTPError, ValueError, TypeError, AttributeError):
             raise ProviderError("Google OAuth 换取令牌失败，请检查代理和连接后重试。") from None
 
@@ -337,7 +337,7 @@ class AuthManager:
                 # flow. Do not publish bound=True before all probes and the
                 # durable write succeed; a rejected refresh must fail closed.
                 refreshed = await self._exchange({
-                    **self._desktop_config(), "grant_type": "refresh_token",
+                    **self._bound_client(), "grant_type": "refresh_token",
                     "refresh_token": self._tokens["refresh_token"],
                 })
                 token = refreshed["access_token"]
@@ -398,6 +398,12 @@ class AuthManager:
                 raise ProviderError("重启后请点一次「确认绑定」以恢复当前 Google 会话。")
             return await self._current_token_locked()
 
+    def _bound_client(self):
+        client = self._desktop_config()
+        if self._tokens.get("client_id") != client["client_id"]:
+            raise ProviderError("桌面 OAuth 客户端已更换，请退出后重新绑定 Google 账号。")
+        return client
+
     async def _current_token_locked(self) -> str:
         if not self._tokens:
             raise ProviderError("请先登录 Google。")
@@ -414,9 +420,12 @@ class AuthManager:
         if not self._tokens.get("refresh_token"):
             raise ProviderError("Google 登录已过期，请重新登录。")
         refreshed = await self._exchange({
-            **self._desktop_config(), "grant_type": "refresh_token",
+            **self._bound_client(), "grant_type": "refresh_token",
             "refresh_token": self._tokens["refresh_token"],
         })
+        identity = await self._identity(refreshed["access_token"])
+        if identity["sub"] != self._tokens.get("subject"):
+            raise ProviderError("刷新后的 Google 账号不匹配，请核对桌面客户端并重新绑定。")
         new_tokens = {**self._tokens, **refreshed}
         await self._verify_colab(new_tokens["access_token"])
         new_tokens["bound"] = True
@@ -443,7 +452,7 @@ class AuthManager:
             # OS browser errors can embed the full consent URL.
             opened = False
         if not opened:
-            raise ProviderError("无法打开浏览器完成 Google Drive 授权。")
+            raise ProviderError("无法打开浏览器完成 Google Drive 授权。请检查默认浏览器，重试时选择已绑定账号；如已分配 GPU，请先核对计费状态。")
 
     async def logout(self) -> None:
         await self.cancel()

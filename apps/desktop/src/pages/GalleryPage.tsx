@@ -1,3 +1,4 @@
+import { BatchGrid } from '../components/QueuePanel';
 import React, { useEffect, useState } from 'react';
 import { Cloud, Copy, Film, HardDrive, Image as ImageIcon, RotateCcw, Volume2, X } from 'lucide-react';
 import { useApp } from '../store/AppContext';
@@ -132,6 +133,7 @@ export const GalleryPage: React.FC = () => {
         </div>
       </div>
 
+      <BatchGrid render={item => <GalleryMediaPlayer item={item} privacyBlur={privacyBlur}/>}/>
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {items.map((item) => (
           <div
@@ -201,6 +203,7 @@ export const GalleryPage: React.FC = () => {
 
               <button
                 type="button"
+                hidden={Array.isArray(item.params.segments)}
                 onClick={(e) => {
                   e.stopPropagation();
                   loadGalleryParamsToStudio(item);
@@ -260,6 +263,7 @@ export const GalleryPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  hidden={Array.isArray(selected.params.segments)}
                   onClick={() => {
                     loadGalleryParamsToStudio(selected);
                     setSelected(null);

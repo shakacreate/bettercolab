@@ -26,13 +26,13 @@ from starlette.websockets import WebSocketDisconnect
 from bettercolab_backend.config import ConfigStore, resolve_shared
 from bettercolab_backend.models import (
     AppConfig, AppConfigPatch, AuthStatus, AuthLogin, ColabConnect, ColabStatus, DeploySelection, DriveConfirm,
-    Gallery, GenerationJob, Health, JobInput, JobList, LogEntries, ModelList, PipelineState,
+    WorkflowInput, WorkflowReceipt, GalleryChange, QueueChange, QueueSettings, Gallery, GenerationJob, Health, JobInput, JobList, LogEntries, ModelList, PipelineState,
     VariantSelection, DownloadSelection, VerifyReport, UninstallSelection, UninstallResult, MaintenanceSelection, MaintenanceResult,
 )
 from bettercolab_backend.recipe_manager import RecipeManager, RecipeNotFound
 from bettercolab_backend.ws_hub import EventHub
 
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 _ORIGINS = (
@@ -102,6 +102,8 @@ def create_app(
     if recipes is None:
         selected_catalog = catalog_path if catalog_path is not None else os.environ.get("BETTERCOLAB_CATALOG_PATH") or None
         recipes = RecipeManager(shared, state / "recipes", catalog_path=selected_catalog)
+    if hasattr(recipes, "restore_imports"):
+        recipes.restore_imports(getattr(config, "state_dir", state))
     hub = hub if hub is not None else EventHub(shared)
     if runtime is None or auth is None:
         from bettercolab_backend.colab_runtime import make_runtime
@@ -224,6 +226,7 @@ def create_app(
         result = await auth.login(payload.method) if payload is not None else await auth.login()
         await reset_account_metrics(refresh=result.authenticated if isinstance(result, AuthStatus)
                                     else result["authenticated"])
+        await _optional_call(service, "resume_observation")
         return result
 
     @app.post("/api/v1/auth/cancel", response_model=AuthStatus, response_model_exclude_none=True)
@@ -232,6 +235,7 @@ def create_app(
 
     @app.post("/api/v1/auth/logout", response_class=Response)
     async def auth_logout():
+        await _optional_call(service, "stop_observation")
         current = await runtime.status()
         if (current.state if isinstance(current, ColabStatus) else current["state"]) != "disconnected":
             await runtime.disconnect()
@@ -279,6 +283,20 @@ def create_app(
     async def colab_disconnect():
         return await runtime.disconnect()
 
+    @app.post("/api/v1/workflows", response_model=WorkflowReceipt)
+    async def import_workflow(payload: WorkflowInput):
+        from .workflow_import import save_import
+        async with service._operation_lock:
+            service._guard()
+            manifest, variant = recipes.variant(payload.modelId, payload.variantId)
+            task, graph = save_import(config.state_dir, manifest, variant, payload.graph)
+            recipes.add_task(payload.modelId, task)
+            if service.engine.current == (payload.modelId, payload.variantId):
+                adapter = service.engine.active()
+                adapter.manifest = recipes.get(payload.modelId)
+                adapter.graphs[task["id"]] = graph
+            return {"taskId": task["id"]}
+
     @app.get("/api/v1/models", response_model=ModelList, response_model_exclude_none=True)
     async def model_list():
         return {"models": [
@@ -323,12 +341,32 @@ def create_app(
 
     @app.get("/api/v1/jobs", response_model=JobList, response_model_exclude_none=True)
     async def job_list():
-        return {"jobs": service.list_jobs()}
+        return {"jobs": service.list_jobs(), "queue": service.jobs.snapshot()}
+
+    @app.patch("/api/v1/queue", response_model=QueueSettings)
+    async def queue_update(payload: QueueChange):
+        return await service.jobs.change(**payload.model_dump(exclude_none=True))
+
+    @app.post("/api/v1/chains/{batchId}/stitch", response_model=Gallery, response_model_exclude_none=True)
+    async def stitch_chain(batchId: str):
+        from .chain import stitch
+        async with service._operation_lock:
+            service._guard()
+            await stitch(service._gallery, service._settings()["localOutputDir"], batchId)
+            return {"items": service.gallery()}
+
+    @app.patch("/api/v1/gallery", response_model=Gallery, response_model_exclude_none=True)
+    async def gallery_update(payload: GalleryChange):
+        async with service._operation_lock:
+            if payload.action == "archive":
+                service._guard()
+            items = service._gallery.change(service._settings()["localOutputDir"], payload.ids, payload.action)
+            return {"items": items}
 
     @app.post("/api/v1/jobs", status_code=202, response_model=GenerationJob, response_model_exclude_none=True)
     async def job_submit(payload: JobInput):
         return await service.submit(
-            payload.modelId, payload.variantId, payload.taskId, payload.params, payload.backupToDrive,
+            **payload.model_dump(exclude_none=True),
         )
 
     @app.post("/api/v1/jobs/{jobId}/cancel", response_class=Response)
