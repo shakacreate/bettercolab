@@ -112,6 +112,14 @@ class DeploySelection(VariantSelection):
     modelId: str
 
 
+class WorkflowInput(DeploySelection):
+    graph: dict[str, JsonValue]
+
+
+class WorkflowReceipt(WireModel):
+    taskId: str
+
+
 class FileVerifyItem(WireModel):
     fileId: str
     filename: str
@@ -158,13 +166,49 @@ class PipelineState(WireModel):
     stages: list[PipelineStage]
 
 
+class QueueSettings(WireModel):
+    paused: bool = False
+    pauseOnError: bool = False
+    autoDisconnect: bool = False
+    pending: list[str] = Field(default_factory=list)
+    releasing: bool = False
+    recovery: str = ""
+
+
+class QueueChange(WireModel):
+    paused: bool | None = None
+    pauseOnError: bool | None = None
+    autoDisconnect: bool | None = None
+    pending: list[str] | None = None
+
+
+class GalleryChange(WireModel):
+    ids: list[str] = Field(min_length=1, max_length=128)
+    action: Literal["favorite", "unfavorite", "archive"]
+
+
+class Shot(WireModel):
+    prompt: str = Field(min_length=1, max_length=8000)
+    camera: str = ""
+    sound: str = ""
+    durationSec: int = Field(ge=3, le=8)
+
+
 class JobInput(DeploySelection):
+    shots: list[Shot] | None = Field(default=None, min_length=2, max_length=24)
+    redrawId: str | None = None
+    count: int = Field(default=1, ge=1, le=64)
+    autoDisconnect: bool | None = None
+    pauseOnError: bool | None = None
     taskId: str
     params: dict[str, JsonValue]
     backupToDrive: bool | None = None
 
 
 class GenerationJob(WireModel):
+    batchId: str | None = None
+    segment: int | None = None
+    segmentCount: int | None = None
     id: str
     modelId: str
     variantId: str
@@ -182,10 +226,15 @@ class GenerationJob(WireModel):
 
 
 class JobList(WireModel):
+    queue: QueueSettings = Field(default_factory=QueueSettings)
     jobs: list[GenerationJob]
 
 
 class GalleryItem(WireModel):
+    batchId: str | None = None
+    segment: int | None = None
+    segmentCount: int | None = None
+    favorite: bool = False
     id: str
     modelId: str
     modelName: str

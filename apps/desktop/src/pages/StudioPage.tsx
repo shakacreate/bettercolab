@@ -1,3 +1,6 @@
+import { Director, Storyboard } from '../components/Director';
+import type { Shot } from '../types/bettercolab';
+import { BatchGrid, BatchSettings, QueuePanel } from '../components/QueuePanel';
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
@@ -127,6 +130,7 @@ export const StudioPage: React.FC = () => {
     verifyingTarget,
     verifyProgressNote,
     openVerifyDrawer,
+    importWorkflow,
     autoConnectAndPrepare,
     startDeploy,
     switchModel,
@@ -141,6 +145,10 @@ export const StudioPage: React.FC = () => {
   } = useApp();
 
   const [darkStage, setDarkStage] = useState(true);
+  const [parts, setParts] = useState(['','','','']);
+  const [shots, setShots] = useState<Shot[]>([]);
+  useEffect(() => { setParts(['','','','']); setShots([]); }, [activeModel.id, activeVariant.id, activeTaskId]);
+  const [count, setCount] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [mobileAdvancedOpen, setMobileAdvancedOpen] = useState(false);
 
@@ -148,7 +156,7 @@ export const StudioPage: React.FC = () => {
   const currentGpu = (colab.gpuTier === 'AUTO' ? 'A100_40G' : colab.gpuTier) as ConcreteGpuTier;
   const compat = getCompatibility(activeVariant.minVramGb, currentGpu);
   const currentVerify = verifyMap[activeModel.id]?.[activeVariant.id];
-  const workflowSupported = hasBuiltinWorkflow(activeModel.id);
+  const workflowSupported = hasBuiltinWorkflow(activeModel.id) || currentTask.id.startsWith("import-");
   const isModelLoaded =
     backendMode === 'mock' ||
     (colab.state === 'connected' &&
@@ -243,10 +251,10 @@ export const StudioPage: React.FC = () => {
   }, [runningJob?.id]);
 
   const primaryInputs = currentTask.inputs.filter(
-    (f) => f.type === 'textarea' || f.type === 'image' || f.type === 'audio'
+    (f) => f.type === 'textarea' || f.type === 'image' || f.type === 'audio' || f.type === 'video'
   );
   const secondaryInputs = currentTask.inputs.filter(
-    (f) => f.type !== 'textarea' && f.type !== 'image' && f.type !== 'audio'
+    (f) => f.type !== 'textarea' && f.type !== 'image' && f.type !== 'audio' && f.type !== 'video'
   );
 
   const handleParamChange = (key: string, val: string | number | boolean) => {
@@ -270,6 +278,7 @@ export const StudioPage: React.FC = () => {
     if (kind === 'image') {
       return file.type.startsWith('image/') || /\.(png|jpe?g|webp|avif|bmp|tiff?)$/i.test(file.name);
     }
+    if (kind === 'video') return /\.mp4$/i.test(file.name);
     if (kind === 'audio') {
       return file.type.startsWith('audio/') || /\.(wav|flac|ogg|opus|mp3|m4a|aac)$/i.test(file.name);
     }
@@ -288,7 +297,7 @@ export const StudioPage: React.FC = () => {
     const file=list?.[0];
     if (!file) return;
     if (!matchesMediaKind(file, kind)) {
-      setStagingError(kind === 'image' ? '请拖入或选择 PNG / JPG / WEBP / BMP 等图片文件。' : '请拖入或选择 WAV / MP3 / FLAC 等音频文件。');
+      setStagingError(kind === 'video' ? '请选择 MP4 视频。' : kind === 'image' ? '请拖入或选择 PNG / JPG / WEBP / BMP 等图片文件。' : '请拖入或选择 WAV / MP3 / FLAC 等音频文件。');
       return;
     }
     if (backendMode === 'mock') {
@@ -318,8 +327,12 @@ export const StudioPage: React.FC = () => {
     finally {if(seq===stageKey.current) setStaging(false);}
   };
 
-  const missingRequired = primaryInputs.some(
-    (f) => f.required && !String(draftParams[f.key] ?? '').trim()
+  const prompt = [draftParams.prompt, ...parts].filter(Boolean).join('，').trim();
+  const missingRequired = shots.some(v => !v.prompt.trim()) ||
+    (currentTask.id === 'flf2v' && !draftParams.firstFrame && !draftParams.lastFrame) ||
+    (currentTask.id === 'ref2v' && !draftParams.refImage && !draftParams.refAudio && !draftParams.refVideo) ||
+    primaryInputs.some(
+    (f) => f.required && !(f.key === 'prompt' && (prompt || shots.length)) && !String(draftParams[f.key] ?? '').trim()
   );
 
   const generateBlockReason = !workflowSupported
@@ -338,7 +351,8 @@ export const StudioPage: React.FC = () => {
     if (generateBlockReason) return;
     setSubmitting(true);
     try {
-      await submitJob();
+      await submitJob(shots.length ? 1 : count, 'prompt' in draftParams ? {...draftParams, prompt} : draftParams,
+        shots.length ? shots : undefined);
     } finally {
       setSubmitting(false);
     }
@@ -409,6 +423,20 @@ export const StudioPage: React.FC = () => {
             ))}
           </div>
 
+          {backendMode === 'live' && activeModel.pinnedEnv.engine === 'comfyui' && <>
+            <label className="cursor-pointer rounded-full border px-3 py-2 text-sm hover:bg-[var(--bg-subtle)]">
+              导入 API 工作流
+              <input className="hidden" type="file" accept="application/json,.json" onChange={e => {
+                const file = e.target.files?.[0];
+                if (file) void importWorkflow(file);
+                e.target.value = '';
+              }}/>
+            </label>
+            {activeModel.tasks.some(t => t.variantId) && <select aria-label="已保存的工作流"
+              className="bg-transparent rounded-xl border p-2 text-sm" value={activeTaskId} onChange={e=>setActiveTaskId(e.target.value)}>
+              {activeModel.tasks.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>}
+          </>}
           <button
             type="button"
             onClick={() => openVerifyDrawer(activeModel.id, activeVariant.id)}
@@ -610,6 +638,8 @@ export const StudioPage: React.FC = () => {
                         </button>
                       )}
                     </div>
+                    {field.key === 'prompt' && currentTask.outputType === 'video' && <Director parts={parts} change={setParts}
+                      refs={currentTask.id === 'ref2v'} append={tag => handleParamChange('prompt', (String(value || '') + ' ' + tag).trim())}/>}
                     <textarea
                       rows={5}
                       value={String(value ?? '')}
@@ -707,7 +737,7 @@ export const StudioPage: React.FC = () => {
                       className="rounded-xl border p-2 min-w-0 text-[14px]" onChange={e=>handleParamChange(field.key,e.target.value)}
                     /> : <input
                       disabled={staging} type="file"
-                      accept={field.type === 'image' ? 'image/*' : 'audio/*'}
+                      accept={field.type === 'image' ? 'image/*' : field.type === 'video' ? 'video/mp4' : 'audio/*'}
                       className="hidden"
                       onChange={(e) => {
                         void handleFileSelect(field.key, field.type, e.target.files);
@@ -890,6 +920,9 @@ export const StudioPage: React.FC = () => {
               </label>
             </div>
 
+            {backendMode === 'live' && activeModel.id === 'minimax-h3' && ['t2v','i2v'].includes(currentTask.id) &&
+              <Storyboard shots={shots} change={setShots}/>}
+            {backendMode === 'live' && <BatchSettings count={shots.length ? 1 : count} setCount={setCount} duration={shots.reduce((n,s)=>n+s.durationSec,0)}/>}
             {generateBlockReason && (
               <div
                 className="rounded-2xl px-3.5 py-2 text-[13px] font-medium"
@@ -1098,41 +1131,10 @@ export const StudioPage: React.FC = () => {
             </div>
           </div>
 
-          {/* 队列状态条 */}
-          <div
-            className="rounded-3xl border px-4 py-3.5 flex items-center justify-between gap-4 shadow-[var(--shadow-xs)]"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-          >
-            <div className="text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-              近期任务队列（共 {jobs.length} 项）
-            </div>
-            <div className="flex items-center gap-2 overflow-x-auto">
-              {jobs.length === 0 ? (
-                <span className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
-                  暂无排队任务，点「开始生成」即可测试完整回传流程
-                </span>
-              ) : (
-                jobs.slice(0, 4).map((j) => (
-                  <span
-                    key={j.id}
-                    className="rounded-full border px-3 py-1 text-[13px] font-medium tabular-nums shrink-0"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--border-default)',
-                      color:
-                        j.status === 'completed'
-                          ? 'var(--ok)'
-                          : j.status === 'cancelled'
-                            ? 'var(--text-muted)'
-                            : 'var(--accent)'
-                    }}
-                  >
-                    {j.id} · {j.progress}%
-                  </span>
-                ))
-              )}
-            </div>
-          </div>
+          {backendMode === 'live' && <>
+            <QueuePanel/>
+            <BatchGrid render={i => <StageMediaPreview localPath={i.localPath} outputType={i.outputType} privacyBlur={privacyBlur}/>}/>
+          </>}
         </section>
       </div>
     </div>

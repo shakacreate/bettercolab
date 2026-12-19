@@ -37,11 +37,11 @@ export const GpuPickerModal: React.FC = () => {
   const isConnected = colab.state === 'connected';
   const fallbackQueue = buildFallbackGpuQueue(draftTier, activeVariant.minVramGb);
 
-  const handleConfirm = async (alsoConnect: boolean) => {
+  const handleConfirm = async (alsoConnect: boolean, onlyConnect = false) => {
     selectGpuTier(draftTier);
     setGpuPickerOpen(false);
     if (alsoConnect) {
-      await retryConnectColab(draftTier);
+      await retryConnectColab(draftTier, onlyConnect);
     }
   };
 
@@ -244,6 +244,8 @@ export const GpuPickerModal: React.FC = () => {
               取消
             </button>
 
+            {!isConnected && <button type="button" className="text-xs" disabled={colab.state === 'connecting'}
+              onClick={() => handleConfirm(true, true)}>仅连卡（不加载模型）</button>}
             <button
               type="button"
               disabled={colab.state === 'connecting'}
@@ -252,7 +254,7 @@ export const GpuPickerModal: React.FC = () => {
               style={{ backgroundColor: 'var(--accent)' }}
             >
               <Zap className="w-4 h-4" />
-              <span>{colab.state === 'connecting' ? '请先取消正在进行的连接' : isConnected ? (backendMode === 'live' ? '保存下次连接的卡型' : '确认切换此算力卡') : '选择并立即连接显卡'}</span>
+              <span>{colab.state === 'connecting' ? '请先取消正在进行的连接' : isConnected ? (backendMode === 'live' ? '保存下次连接的卡型' : '确认切换此算力卡') : '连接显卡并准备可用引擎'}</span>
             </button>
           </div>
         </div>

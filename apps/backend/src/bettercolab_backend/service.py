@@ -73,12 +73,18 @@ class BetterColabService:
         self._operation_lock = asyncio.Lock()
         self._background: asyncio.Task | None = None
         self._closed = False
+        self._observer = None
         if hasattr(runtime, "add_disconnect_callback"):
             runtime.add_disconnect_callback(self._on_disconnect)
 
     async def _on_disconnect(self):
         self._checks.clear()
+        if hasattr(self.jobs, "reset_session"):
+            self.jobs.reset_session()
+            await self.jobs._notify()
         await self.engine.aclose()
+        if hasattr(self.jobs, "recovery"):
+            self.jobs.recovery = ""
 
     def _settings(self):
         return _dict(self.config.get())
@@ -124,12 +130,12 @@ class BetterColabService:
         await self._stage(key, "error", "操作失败，见运行日志。")
         await self.hub.log("ERROR", "pipeline", f"{key}: {exc}")
 
-    def _guard(self):
+    def _guard(self, *, enqueue=False):
         if self._closed:
             raise RuntimeError("服务已停止。")
         if self._background is not None and not self._background.done():
             raise RuntimeError("已有部署或下载操作正在进行。")
-        if self.jobs.busy:
+        if not enqueue and self.jobs.busy:
             raise RuntimeError("仍有生成任务在运行，请先等待或取消。")
 
     def _remember(self, report):
@@ -329,13 +335,12 @@ class BetterColabService:
             started = monotonic()
             await self._stage(stage, "running")
             need_install = self.engine.current != (manifest["id"], variant["id"])
-            if need_install:
-                await self.deployer.install(manifest, variant, skip_pre_scan=True)
+            reused = need_install and await self.deployer.install(manifest, variant, skip_pre_scan=True)
             await self._stage(stage, "done", started=started)
             stage = "tunnel"
             started = monotonic()
             await self._stage(stage, "running")
-            if need_install:
+            if need_install and not reused:
                 report = await self._check(manifest, variant)
                 if not report["passed"]:
                     raise GateError(report)
@@ -382,10 +387,11 @@ class BetterColabService:
                     preflight(manifest, variant)
                 if self.engine.current != (model_id, variant_id):
                     try:
-                        await self.deployer.install(manifest, variant)
+                        reused = await self.deployer.install(manifest, variant)
                     except GateError as exc:
                         return self._remember(exc.report)
-                    verdict = await self._check(manifest, variant)
+                    if not reused:
+                        verdict = await self._check(manifest, variant)
                     if not verdict["passed"]:
                         return verdict
                     await self._load(manifest, variant)
@@ -394,10 +400,10 @@ class BetterColabService:
     def list_jobs(self):
         return deepcopy(list(self.jobs.jobs.values()))
 
-    async def submit(self, modelId, variantId, taskId, params, backupToDrive=None):
+    async def submit(self, modelId, variantId, taskId, params, backupToDrive=None, **options):
         manifest, variant = self.recipes.variant(modelId, variantId)
         async with self._operation_lock:
-            self._guard()
+            self._guard(enqueue=True)
             runtime = _dict(await self.runtime.status())
             if runtime["state"] != "connected":
                 raise RuntimeError("未连接 Colab GPU。")
@@ -407,7 +413,7 @@ class BetterColabService:
             config = self.config.get()
             backup = bool(_dict(config)["backupToDrive"] and backupToDrive is not False)
             self.runtime.touch()
-            return await self.jobs.submit(manifest, variant, taskId, params, config, backup_to_drive=backup)
+            return await self.jobs.submit(manifest, variant, taskId, params, config, backup_to_drive=backup, **options)
 
     async def cancel(self, jobId):
         await self.jobs.cancel(jobId)
@@ -415,8 +421,36 @@ class BetterColabService:
     def gallery(self):
         return self._gallery.list_items(self._settings()["localOutputDir"])
 
+    def _receipt(self):
+        state = getattr(self.config, "state_dir", None)
+        return state / "active-comfy.json" if state else None
+
     async def start_up(self):
         self._closed = False
+        path = self._receipt()
+        if path and path.is_file():
+            self.jobs.recovery = "检测到未完成的任务记录。绑定原账号后会自动核对进度，原实例仍可能计费。"
+
+    async def resume_observation(self):
+        from .recovery import recover
+        path = self._receipt()
+        if (self._closed or not path or not path.is_file() or self.jobs.busy
+                or (self._observer and not self._observer.done())):
+            return
+        if _dict(await self.runtime.status())["state"] != "disconnected":
+            return
+        if self._observer and not self._observer.done():
+            return
+        self.jobs.recovery = "正在核对上次任务及原实例，未申请新卡。"
+        self._observer = asyncio.create_task(recover(self, path))
+        await self.jobs._notify()
+
+    async def stop_observation(self):
+        if self._observer and not self._observer.done():
+            self._observer.cancel()
+            await asyncio.gather(self._observer, return_exceptions=True)
+            self.jobs.recovery = "只读跟踪已停止，请核对原实例计费。"
+            await self.jobs._notify()
 
     async def drain(self):
         if self._background is not None:
@@ -425,6 +459,7 @@ class BetterColabService:
 
     async def shutdown(self):
         self._closed = True
+        await self.stop_observation()
         if self._background is not None and not self._background.done():
             self._background.cancel()
             await asyncio.gather(self._background, return_exceptions=True)

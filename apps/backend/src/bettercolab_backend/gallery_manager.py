@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-import tempfile
+from uuid import uuid4
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,7 +34,8 @@ def _meta_dir(root: Path) -> Path:
 
 def _commit(meta: Path, item: GalleryItem) -> None:
     """Even after a process crash readers see either old or new JSON, never half."""
-    fd, tmp = tempfile.mkstemp(dir=meta.parent, suffix=".tmp")
+    tmp = meta.parent / f"{uuid4().hex}.tmp"
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
     try:
         with os.fdopen(fd, "wb") as out:
             out.write(item.model_dump_json(exclude_none=True, indent=2).encode("utf-8"))
@@ -67,8 +68,14 @@ class GalleryManager:
         target = root / name
         # The SSH transport publishes to a previously absent destination. Give it
         # a new leaf in a private staging directory on this same filesystem.
-        with tempfile.TemporaryDirectory(dir=root, prefix=".bc-export-") as staging:
-            tmp = Path(staging) / "result.part"
+        # Windows 受保护目录可能把拒绝访问误判为临时文件重名。只尝试一次，及时提示。
+        staging = root / (".bc-export-" + uuid4().hex)
+        try:
+            staging.mkdir(mode=0o700)
+        except PermissionError as exc:
+            raise PermissionError("无法写入成品目录，请检查文件夹权限并核对云端计费。") from exc
+        tmp = staging / "result.part"
+        try:
             await engine.download(artifact, tmp)
             if not tmp.is_file() or tmp.is_symlink() or tmp.stat().st_size == 0:
                 raise RuntimeError("推理引擎返回空文件。")
@@ -79,8 +86,12 @@ class GalleryManager:
             except BaseException:
                 target.unlink(missing_ok=True)
                 raise
+        finally:
+            tmp.unlink(missing_ok=True)
+            staging.rmdir()
         item = GalleryItem(
-            id=job.id, modelId=job.modelId, modelName=manifest["name"],
+            **({"segment": job.segment, "segmentCount": job.segmentCount} if job.segment else {}),
+            **({"batchId": job.batchId} if job.batchId else {}), id=job.id, modelId=job.modelId, modelName=manifest["name"],
             variantId=job.variantId, taskId=job.taskId, outputType=job.outputType,
             localPath=str(target), driveBackedUp=False, params=job.params,
             recipeVersion=manifest["recipeVersion"], createdAt=job.createdAt,
@@ -95,11 +106,44 @@ class GalleryManager:
                 # A failed optional backup must not invalidate or hide the local work.
                 await hub.log("WARN", "gallery", f"任务 {job.id} 已保存至本地，Drive 备份失败：{exc}")
             else:
+                # 回传后用户可能已在画廊收藏，备份写回时保留最新标记。
+                item.favorite = GalleryItem.model_validate_json(meta.read_bytes()).favorite
                 item.driveBackedUp = True
                 item.driveBackupPath = destination
                 job.driveBackupPath = destination
                 _commit(meta, item)
         return item
+
+    def change(self, output_dir, ids, action):
+        root = Path(output_dir).expanduser().resolve()
+        index = _meta_dir(root)
+        items = {item.id: item for item in self.list_items(root)}
+        chosen = [items.get(key) for key in set(ids)]
+        if not all(chosen):
+            raise ValueError("部分作品已移除，请刷新画廊。")
+        for item in chosen:
+            meta = index / f"{item.id}.json"
+            if action != "archive":
+                item.favorite = action == "favorite"
+                _commit(meta, item)
+            elif not item.favorite:
+                path = Path(item.localPath)
+                if not re.fullmatch(r"[a-f0-9]{32}", item.id) or not path.stem.endswith("_" + item.id):
+                    raise ValueError("仅可整理由工作台生成的文件。")
+                # 使用独立可恢复目录，只移动本地副本，保留配方及云端备份。
+                trash = root / "bettercolab_trash"
+                if trash.is_symlink() or trash.resolve().parent != root:
+                    raise ValueError("废片目录不能是外部链接。")
+                trash.mkdir(exist_ok=True)
+                dest = trash / item.id
+                dest.mkdir()
+                path.rename(dest / path.name)
+                try:
+                    meta.rename(dest / meta.name)
+                except OSError:
+                    (dest / path.name).rename(path)
+                    raise
+        return self.list_items(root)
 
     def list_items(self, output_dir: str | Path) -> list[GalleryItem]:
         root = Path(output_dir).expanduser().resolve()

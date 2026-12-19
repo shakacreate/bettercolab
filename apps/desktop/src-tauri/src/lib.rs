@@ -18,6 +18,14 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+// 生成期间点击关闭只最小化，保留任务和回传通道。托盘仍可明确退出。
+static ACTIVE_JOB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+fn protect_active_job(active: bool) {
+    ACTIVE_JOB.store(active, std::sync::atomic::Ordering::Release);
+}
+
 struct SidecarState(Mutex<Option<Child>>);
 struct EmbeddedServerState(Mutex<Option<bettercolab_core::ServerHandle>>);
 
@@ -135,10 +143,16 @@ fn open_external_url(url: String) -> Result<(), String> {
 /// 获取并确保应用状态目录存在，便于用户放置自定义 OAuth 桌面客户端 JSON
 #[tauri::command]
 fn get_oauth_config_dir(app: tauri::AppHandle) -> Result<String, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("获取应用配置目录失败: {}", err))?;
+    // 桌面侧与 Python 后端使用相同的目录，并尊重显式指定的客户端路径。
+    #[cfg(not(target_os = "android"))]
+    let dir = match std::env::var_os("BETTERCOLAB_GOOGLE_OAUTH_CONFIG").filter(|p| !p.is_empty()) {
+        Some(path) => std::path::absolute(path)
+            .map_err(|_| "无法解析客户端配置路径。".to_string())?
+            .parent().ok_or_else(|| "客户端配置路径缺少目录。".to_string())?.to_path_buf(),
+        None => app.path().home_dir().map_err(|_| "无法定位用户目录。".to_string())?.join(".bettercolab"),
+    };
+    #[cfg(target_os = "android")]
+    let dir = app.path().app_data_dir().map_err(|_| "无法定位应用目录。".to_string())?;
     std::fs::create_dir_all(&dir).map_err(|err| format!("创建应用配置目录失败: {}", err))?;
     Ok(dir.to_string_lossy().into_owned())
 }
@@ -318,7 +332,17 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            #[cfg(target_os = "windows")]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && ACTIVE_JOB.load(std::sync::atomic::Ordering::Acquire) {
+                    api.prevent_close();
+                    let _ = window.minimize();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            protect_active_job,
             get_default_backend_url,
             open_local_folder,
             open_external_url,

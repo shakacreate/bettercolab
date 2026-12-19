@@ -3,7 +3,7 @@ import type {
   AuthStatus, AuthMethod,
   ColabStatus,
   GalleryItem,
-  GenerationJob,
+  GenerationJob, QueueSettings,
   GpuTier,
   LogEntry,
   MaintenanceAction, MaintenanceResult, UninstallRequest, UninstallResult,
@@ -137,6 +137,12 @@ export class BetterColabApiClient {
     return this.request<ColabStatus>('/api/v1/colab/disconnect', { method: 'POST' });
   }
 
+  importWorkflow(modelId: string, variantId: string, graph: unknown) {
+    return this.request<{ taskId: string }>('/api/v1/workflows', {
+      method:'POST', body: JSON.stringify({modelId, variantId, graph})
+    });
+  }
+
   getModels() {
     return this.request<{
       models: Array<{ manifest: ModelManifest; verifyByVariant: Record<string, VerifyReport> }>;
@@ -195,10 +201,25 @@ export class BetterColabApiClient {
   }
 
   getJobs() {
-    return this.request<{ jobs: GenerationJob[] }>('/api/v1/jobs');
+    return this.request<{ jobs: GenerationJob[]; queue: QueueSettings }>('/api/v1/jobs');
+  }
+
+  changeQueue(change: Partial<QueueSettings>) {
+    return this.request<QueueSettings>('/api/v1/queue', { method: 'PATCH', body: JSON.stringify(change) });
+  }
+
+  stitch(batch: string) {
+    return this.request<{items: GalleryItem[]}>(`/api/v1/chains/${encodeURIComponent(batch)}/stitch`, {method:'POST'});
+  }
+
+  changeGallery(ids: string[], action: 'favorite' | 'unfavorite' | 'archive') {
+    return this.request<{items: GalleryItem[]}>('/api/v1/gallery', { method: 'PATCH', body: JSON.stringify({ids, action}) });
   }
 
   createJob(payload: {
+    count?: number;
+    shots?: import('../types/bettercolab').Shot[];
+    redrawId?: string;
     modelId: string;
     variantId: string;
     taskId: string;

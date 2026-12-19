@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 from pathlib import Path, PurePosixPath
@@ -99,11 +100,21 @@ def build_install_script(manifest: dict, variant: dict, models_dir=MODELS) -> st
     env = manifest["pinnedEnv"]
     _validate_pins(env)
     drive = PurePosixPath(_drive_root(models_dir))
+    stamp = hashlib.sha256(json.dumps([env, variant, str(drive)], sort_keys=True).encode()).hexdigest()
     commands = [
         "set -euo pipefail", "umask 077", "unset PYTHONPATH PYTHONHOME", "export GIT_TERMINAL_PROMPT=0",
         "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null PIP_CONFIG_FILE=/dev/null",
         f"root={quote(str(root))}",
         'mkdir -p "$(dirname "$root")"',
+        # 仅复用本实例已原子发布、锁定信息一致且依赖自检通过的环境。
+        f'pin={stamp}',
+        'live=$(readlink "$root" || true)',
+        'if [[ "$live" == "$root".release.???????? && -d "$live/engine" && -x "$live/venv/bin/python" '
+        '&& "$(cat "$live/.bc-pin" 2>/dev/null || true)" == "$pin" ]] && '
+        'python3 -I -m pip --python="$live/venv/bin/python" check --isolated --disable-pip-version-check; then',
+        '  echo BC_ENV_REUSED',
+        '  exit 0',
+        'fi',
         # Virtual environments cannot be relocated safely. Commit both engine
         # and interpreter with one atomic symlink exchange only after success.
         'stage=$(mktemp -d "$root.release.XXXXXXXX")',
@@ -171,6 +182,7 @@ def build_install_script(manifest: dict, variant: dict, models_dir=MODELS) -> st
                 f'ln -sT -- {weight} "{folder}/{entry["filename"]}"',
             ])
     commands.extend([
+        'echo "$pin" > "$stage/.bc-pin"',
         'previous=$(readlink "$root" || true)',
         'ln -sT -- "$stage" "$stage/live"',
         'mv -Tf -- "$stage/live" "$root"',
@@ -399,7 +411,14 @@ class Deployer:
                     raise GateError(report)
             self.phase = "DEPLOYING"
 
+            reused = False
+
             async def log(line):
+                nonlocal reused
+                if line.strip() == "BC_ENV_REUSED":
+                    reused = True
+                    await self.hub.log("INFO", "deploy", "当前实例锁定环境自检通过，已跳过重装。")
+                    return
                 if line.strip():
                     await self.hub.log("INFO", "deploy", line)
 
@@ -407,6 +426,7 @@ class Deployer:
                 code = _installer(build_install_script(manifest, variant, folder))
                 await self.runtime.provider.run(code, timeout=7200, on_line=log)
                 self.phase = "INSTALLED"
+                return reused
             except BaseException:
                 self.phase = "BLOCKED"
                 raise

@@ -1,6 +1,6 @@
 {
-  "catalogVersion": "1.0.0",
-  "updatedAt": "2026-12-17T00:00:00Z",
+  "catalogVersion": "1.2.0",
+  "updatedAt": "2026-12-19T00:00:00Z",
   "models": [
     {
       "id": "minimax-h3",
@@ -314,9 +314,18 @@
               "type": "select",
               "defaultValue": "1280x720",
               "options": [
-                { "label": "720p 横屏 (1280×720)", "value": "1280x720" },
-                { "label": "720p 竖屏 (720×1280)", "value": "720x1280" },
-                { "label": "540p 快速预览 (960×540)", "value": "960x540" }
+                {
+                  "label": "720p 横屏 (1280×720)",
+                  "value": "1280x720"
+                },
+                {
+                  "label": "720p 竖屏 (720×1280)",
+                  "value": "720x1280"
+                },
+                {
+                  "label": "540p 快速预览 (960×540)",
+                  "value": "960x540"
+                }
               ]
             },
             {
@@ -351,11 +360,31 @@
             }
           ],
           "gpuPresets": {
-            "L4": { "resolution": "960x540", "durationSec": 4, "steps": 22 },
-            "A100_40G": { "resolution": "1280x720", "durationSec": 6, "steps": 28 },
-            "A100_80G": { "resolution": "1280x720", "durationSec": 8, "steps": 32 },
-            "H100": { "resolution": "1280x720", "durationSec": 10, "steps": 36 },
-            "G4": { "resolution": "1280x720", "durationSec": 10, "steps": 36 }
+            "L4": {
+              "resolution": "960x540",
+              "durationSec": 4,
+              "steps": 22
+            },
+            "A100_40G": {
+              "resolution": "1280x720",
+              "durationSec": 6,
+              "steps": 28
+            },
+            "A100_80G": {
+              "resolution": "1280x720",
+              "durationSec": 8,
+              "steps": 32
+            },
+            "H100": {
+              "resolution": "1280x720",
+              "durationSec": 10,
+              "steps": 36
+            },
+            "G4": {
+              "resolution": "1280x720",
+              "durationSec": 10,
+              "steps": 36
+            }
           }
         },
         {
@@ -385,8 +414,18 @@
               "type": "select",
               "defaultValue": "1280x720",
               "options": [
-                { "label": "720p 横屏 (1280×720)", "value": "1280x720" },
-                { "label": "540p 快速预览 (960×540)", "value": "960x540" }
+                {
+                  "label": "720p 横屏 (1280×720)",
+                  "value": "1280x720"
+                },
+                {
+                  "label": "720p 竖屏 (720×1280)",
+                  "value": "720x1280"
+                },
+                {
+                  "label": "540p 快速预览 (960×540)",
+                  "value": "960x540"
+                }
               ]
             },
             {
@@ -406,19 +445,38 @@
             }
           ],
           "gpuPresets": {
-            "L4": { "resolution": "960x540", "durationSec": 4 },
-            "A100_40G": { "resolution": "1280x720", "durationSec": 5 },
-            "H100": { "resolution": "1280x720", "durationSec": 8 }
+            "L4": {
+              "resolution": "960x540",
+              "durationSec": 4
+            },
+            "A100_40G": {
+              "resolution": "1280x720",
+              "durationSec": 5
+            },
+            "H100": {
+              "resolution": "1280x720",
+              "durationSec": 8
+            }
           }
         },
         {
           "id": "flf2v",
-          "label": "首尾帧过渡",
+          "label": "首帧 / 尾帧过渡",
           "description": "指定第一帧和最后一帧，生成丝滑可控的转场镜头",
           "outputType": "video",
           "inputs": [
-            { "key": "firstFrame", "label": "起始首帧", "type": "image", "required": true },
-            { "key": "lastFrame", "label": "结束尾帧", "type": "image", "required": true },
+            {
+              "key": "firstFrame",
+              "label": "起始首帧",
+              "type": "image",
+              "required": false
+            },
+            {
+              "key": "lastFrame",
+              "label": "结束尾帧",
+              "type": "image",
+              "required": false
+            },
             {
               "key": "prompt",
               "label": "过渡过程描述",
@@ -437,9 +495,15 @@
             }
           ],
           "gpuPresets": {
-            "L4": { "durationSec": 4 },
-            "A100_40G": { "durationSec": 5 },
-            "H100": { "durationSec": 8 }
+            "L4": {
+              "durationSec": 4
+            },
+            "A100_40G": {
+              "durationSec": 5
+            },
+            "H100": {
+              "durationSec": 8
+            }
           }
         },
         {
@@ -448,7 +512,12 @@
           "description": "固定角色外观特征，在不同新场景中保持人物一致",
           "outputType": "video",
           "inputs": [
-            { "key": "refImage", "label": "角色正面参考图", "type": "image", "required": true },
+            {
+              "key": "refImage",
+              "label": "角色正面参考图",
+              "type": "image",
+              "required": false
+            },
             {
               "key": "prompt",
               "label": "新场景与动作描述",
@@ -464,11 +533,25 @@
               "max": 8,
               "step": 1,
               "defaultValue": 5
+            },
+            {
+              "key": "refVideo",
+              "label": "参考视频（24 帧/秒，2 至 15 秒）",
+              "type": "video"
+            },
+            {
+              "key": "refAudio",
+              "label": "参考音频",
+              "type": "audio"
             }
           ],
           "gpuPresets": {
-            "L4": { "durationSec": 4 },
-            "A100_40G": { "durationSec": 5 }
+            "L4": {
+              "durationSec": 4
+            },
+            "A100_40G": {
+              "durationSec": 5
+            }
           }
         }
       ]
@@ -703,16 +786,39 @@
               "type": "select",
               "defaultValue": "832x480",
               "options": [
-                { "label": "480p 横屏 (832×480)", "value": "832x480" },
-                { "label": "720p 横屏 (1280×720)", "value": "1280x720" }
+                {
+                  "label": "480p 横屏 (832×480)",
+                  "value": "832x480"
+                },
+                {
+                  "label": "720p 横屏 (1280×720)",
+                  "value": "1280x720"
+                }
               ]
             },
-            { "key": "steps", "label": "步数", "type": "slider", "min": 12, "max": 40, "step": 1, "defaultValue": 24 }
+            {
+              "key": "steps",
+              "label": "步数",
+              "type": "slider",
+              "min": 12,
+              "max": 40,
+              "step": 1,
+              "defaultValue": 24
+            }
           ],
           "gpuPresets": {
-            "T4": { "resolution": "832x480", "steps": 18 },
-            "L4": { "resolution": "832x480", "steps": 24 },
-            "A100_40G": { "resolution": "1280x720", "steps": 28 }
+            "T4": {
+              "resolution": "832x480",
+              "steps": 18
+            },
+            "L4": {
+              "resolution": "832x480",
+              "steps": 24
+            },
+            "A100_40G": {
+              "resolution": "1280x720",
+              "steps": 28
+            }
           }
         }
       ]
@@ -925,18 +1031,52 @@
               "type": "select",
               "defaultValue": "1024x1024",
               "options": [
-                { "label": "16:9 横屏首帧图 (1344×768)", "value": "1344x768" },
-                { "label": "1:1 正方形 (1024×1024)", "value": "1024x1024" },
-                { "label": "9:16 竖屏海报 (768×1344)", "value": "768x1344" }
+                {
+                  "label": "16:9 横屏首帧图 (1344×768)",
+                  "value": "1344x768"
+                },
+                {
+                  "label": "1:1 正方形 (1024×1024)",
+                  "value": "1024x1024"
+                },
+                {
+                  "label": "9:16 竖屏海报 (768×1344)",
+                  "value": "768x1344"
+                }
               ]
             },
-            { "key": "steps", "label": "推理步数", "type": "slider", "min": 10, "max": 45, "step": 1, "defaultValue": 25 },
-            { "key": "cfg", "label": "提示词引导强度 (CFG)", "type": "slider", "min": 1, "max": 10, "step": 0.5, "defaultValue": 1.0 }
+            {
+              "key": "steps",
+              "label": "推理步数",
+              "type": "slider",
+              "min": 10,
+              "max": 45,
+              "step": 1,
+              "defaultValue": 25
+            },
+            {
+              "key": "cfg",
+              "label": "提示词引导强度 (CFG)",
+              "type": "slider",
+              "min": 1,
+              "max": 10,
+              "step": 0.5,
+              "defaultValue": 1.0
+            }
           ],
           "gpuPresets": {
-            "T4": { "aspect": "1024x1024", "steps": 20 },
-            "L4": { "aspect": "1344x768", "steps": 25 },
-            "A100_40G": { "aspect": "1344x768", "steps": 30 }
+            "T4": {
+              "aspect": "1024x1024",
+              "steps": 20
+            },
+            "L4": {
+              "aspect": "1344x768",
+              "steps": 25
+            },
+            "A100_40G": {
+              "aspect": "1344x768",
+              "steps": 30
+            }
           }
         },
         {
@@ -945,13 +1085,36 @@
           "description": "保持构图或角色，更改服饰、风格与光照",
           "outputType": "image",
           "inputs": [
-            { "key": "refImage", "label": "原图", "type": "image", "required": true },
-            { "key": "prompt", "label": "修改指令", "type": "textarea", "required": true, "defaultValue": "保持人物姿态与面部特征，将服装替换为银色机甲风外套，背景改为雪山日落" },
-            { "key": "denoise", "label": "重绘幅度", "type": "slider", "min": 0.2, "max": 1.0, "step": 0.05, "defaultValue": 1.0 }
+            {
+              "key": "refImage",
+              "label": "原图",
+              "type": "image",
+              "required": true
+            },
+            {
+              "key": "prompt",
+              "label": "修改指令",
+              "type": "textarea",
+              "required": true,
+              "defaultValue": "保持人物姿态与面部特征，将服装替换为银色机甲风外套，背景改为雪山日落"
+            },
+            {
+              "key": "denoise",
+              "label": "重绘幅度",
+              "type": "slider",
+              "min": 0.2,
+              "max": 1.0,
+              "step": 0.05,
+              "defaultValue": 1.0
+            }
           ],
           "gpuPresets": {
-            "T4": { "denoise": 1.0 },
-            "A100_40G": { "denoise": 1.0 }
+            "T4": {
+              "denoise": 1.0
+            },
+            "A100_40G": {
+              "denoise": 1.0
+            }
           }
         }
       ]
@@ -1126,16 +1289,36 @@
               "type": "select",
               "defaultValue": "1024x1024",
               "options": [
-                { "label": "1:1 (1024×1024)", "value": "1024x1024" },
-                { "label": "16:9 (1344×768)", "value": "1344x768" }
+                {
+                  "label": "1:1 (1024×1024)",
+                  "value": "1024x1024"
+                },
+                {
+                  "label": "16:9 (1344×768)",
+                  "value": "1344x768"
+                }
               ]
             },
-            { "key": "steps", "label": "步数", "type": "slider", "min": 15, "max": 40, "step": 1, "defaultValue": 24 }
+            {
+              "key": "steps",
+              "label": "步数",
+              "type": "slider",
+              "min": 15,
+              "max": 40,
+              "step": 1,
+              "defaultValue": 24
+            }
           ],
           "gpuPresets": {
-            "T4": { "steps": 18 },
-            "L4": { "steps": 24 },
-            "A100_40G": { "steps": 28 }
+            "T4": {
+              "steps": 18
+            },
+            "L4": {
+              "steps": 24
+            },
+            "A100_40G": {
+              "steps": 28
+            }
           }
         }
       ]
@@ -1328,17 +1511,1305 @@
               "type": "select",
               "defaultValue": "zh-female-warm",
               "options": [
-                { "label": "中文女声 · 温和叙述", "value": "zh-female-warm" },
-                { "label": "中文男声 · 沉稳纪录片", "value": "zh-male-doc" },
-                { "label": "英文女声 · 清晰播报", "value": "en-female-clear" }
+                {
+                  "label": "中文女声 · 温和叙述",
+                  "value": "zh-female-warm"
+                },
+                {
+                  "label": "中文男声 · 沉稳纪录片",
+                  "value": "zh-male-doc"
+                },
+                {
+                  "label": "英文女声 · 清晰播报",
+                  "value": "en-female-clear"
+                }
               ]
             },
-            { "key": "speed", "label": "语速倍率", "type": "slider", "min": 0.7, "max": 1.4, "step": 0.05, "defaultValue": 1.0 }
+            {
+              "key": "speed",
+              "label": "语速倍率",
+              "type": "slider",
+              "min": 0.7,
+              "max": 1.4,
+              "step": 0.05,
+              "defaultValue": 1.0
+            }
           ],
           "gpuPresets": {
-            "T4": { "speed": 1.0 },
-            "L4": { "speed": 1.0 }
+            "T4": {
+              "speed": 1.0
+            },
+            "L4": {
+              "speed": 1.0
+            }
           }
+        }
+      ]
+    },
+    {
+      "id": "wan-2.2",
+      "name": "Wan 2.2 TI2V · 5B",
+      "recipeStatus": "template_needs_pin",
+      "modality": "video",
+      "summary": "文生及首帧视频（待实卡验证）",
+      "recommendedFor": [
+        "文生及首帧视频"
+      ],
+      "license": "Apache-2.0",
+      "recipeVersion": "1.2.0-preview.1",
+      "pinnedEnv": {
+        "engine": "comfyui",
+        "repoUrl": "https://github.com/Comfy-Org/ComfyUI",
+        "engineCommit": "d54bc8caa78b93b53f1c04a6e807331fa6d2922d",
+        "customNodes": [],
+        "pythonPackages": [
+          "aiohappyeyeballs==2.7.1",
+          "aiohttp==3.14.5",
+          "aiosignal==1.4.0",
+          "alembic==1.20.1",
+          "annotated-doc==0.0.7",
+          "annotated-types==0.8.0",
+          "anyio==4.16.0",
+          "attrs==26.1.0",
+          "av==19.1.0",
+          "blake3==1.0.12",
+          "certifi==2026.11.20",
+          "charset-normalizer==3.5.3",
+          "click==8.5.1",
+          "comfy-aimdo==0.6.2",
+          "comfy-angle==0.1.1",
+          "comfy-kitchen==0.2.44",
+          "comfyui-embedded-docs==0.5.20",
+          "comfyui-frontend-package==1.62.3",
+          "comfyui-workflow-templates==0.11.139",
+          "comfyui-workflow-templates-core==0.3.428",
+          "comfyui-workflow-templates-json==0.1.163",
+          "comfyui-workflow-templates-media-api==0.3.84",
+          "comfyui-workflow-templates-media-assets-01==0.1.48",
+          "comfyui-workflow-templates-media-assets-02==0.1.36",
+          "comfyui-workflow-templates-media-assets-03==0.1.19",
+          "comfyui-workflow-templates-media-image==0.3.160",
+          "comfyui-workflow-templates-media-other==0.3.229",
+          "comfyui-workflow-templates-media-video==0.3.101",
+          "einops==0.8.2",
+          "filelock==4.6.1",
+          "frozenlist==1.8.0",
+          "fsspec==2026.9.0",
+          "h11==0.16.0",
+          "hf-xet==1.8.2",
+          "httpcore2==2.18.1",
+          "httpx2==2.18.1",
+          "huggingface-hub==2.8.0",
+          "idna==3.22",
+          "jinja2==3.1.6",
+          "kernels==0.19.3",
+          "kornia==0.9.2",
+          "kornia-rs==0.2.0",
+          "mako==1.4.3",
+          "markdown-it-py==4.4.0",
+          "markupsafe==3.0.4",
+          "mdurl==0.1.2",
+          "mpmath==1.3.0",
+          "multidict==7.3.0",
+          "networkx==3.7",
+          "numpy==2.5.5",
+          "nvidia-cublas==13.0.0.19",
+          "nvidia-cuda-cupti==13.0.48",
+          "nvidia-cuda-nvrtc==13.0.48",
+          "nvidia-cuda-runtime==13.0.48",
+          "nvidia-cudnn-cu13==9.13.0.50",
+          "nvidia-cufft==12.0.0.15",
+          "nvidia-cufile==1.15.0.42",
+          "nvidia-curand==10.4.0.35",
+          "nvidia-cusolver==12.0.3.29",
+          "nvidia-cusparse==12.6.2.49",
+          "nvidia-cusparselt-cu13==0.8.0",
+          "nvidia-nccl-cu13==2.27.7",
+          "nvidia-nvjitlink==13.0.39",
+          "nvidia-nvshmem-cu13==3.3.24",
+          "nvidia-nvtx==13.0.39",
+          "packaging==26.4",
+          "pillow==13.0.0",
+          "propcache==0.5.4",
+          "psutil==7.2.2",
+          "pydantic==2.14.4",
+          "pydantic-core==2.50.5",
+          "pydantic-settings==2.16.4",
+          "pygments==2.21.0",
+          "pyopengl==4.0.0",
+          "python-dotenv==1.2.4",
+          "pyyaml==6.0.5",
+          "regex==2026.12.10",
+          "requests==2.34.2",
+          "rich==15.0.0",
+          "safetensors==0.8.0",
+          "scipy==1.18.1",
+          "sentencepiece==0.2.3",
+          "setuptools==84.2.1",
+          "shellingham==1.5.4",
+          "simpleeval==1.0.8",
+          "spandrel==0.4.2",
+          "sqlalchemy==2.1.10",
+          "sympy==1.14.0",
+          "tokenizers==0.23.3",
+          "tomlkit==0.15.3",
+          "torch==2.9.1+cu130",
+          "torchaudio==2.9.1+cu130",
+          "torchsde==0.2.6",
+          "torchvision==0.24.1+cu130",
+          "tqdm==4.70.2",
+          "trampoline==0.1.2",
+          "transformers==5.27.1",
+          "triton==3.5.1",
+          "truststore==0.10.5",
+          "typer==0.29.4",
+          "typing-extensions==4.16.0",
+          "typing-inspection==0.4.5",
+          "urllib3==2.8.1",
+          "yarl==1.25.1"
+        ]
+      },
+      "variants": [
+        {
+          "id": "5b-fp16",
+          "label": "5B-FP16",
+          "quantization": "FP16",
+          "minVramGb": 14,
+          "recommendedGpus": [
+            "T4",
+            "L4",
+            "A100_40G",
+            "A100_80G",
+            "H100"
+          ],
+          "totalSizeBytes": 18144966705,
+          "files": [
+            {
+              "id": "dit",
+              "role": "diffusion_model",
+              "filename": "wan2.2_ti2v_5B_fp16.safetensors",
+              "driveRelativePath": "wan-2.2/5b-fp16/wan2.2_ti2v_5B_fp16.safetensors",
+              "sizeBytes": 9999658848,
+              "sha256": "456f901338bd9eadbded3828b819109a9b68e8a525ca5cf8d0049a69fcfeca1e",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"
+            },
+            {
+              "id": "umt5",
+              "role": "text_encoder",
+              "filename": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "driveRelativePath": "wan-2.2/5b-fp16/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "sizeBytes": 6735906897,
+              "sha256": "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+            },
+            {
+              "id": "vae",
+              "role": "vae",
+              "filename": "wan2.2_vae.safetensors",
+              "driveRelativePath": "wan-2.2/5b-fp16/wan2.2_vae.safetensors",
+              "sizeBytes": 1409400960,
+              "sha256": "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/vae/wan2.2_vae.safetensors"
+            }
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t2v",
+          "label": "文生视频",
+          "outputType": "video",
+          "gpuPresets": {},
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "提示词",
+              "type": "textarea",
+              "required": true
+            },
+            {
+              "key": "resolution",
+              "label": "分辨率",
+              "type": "select",
+              "defaultValue": "832x480",
+              "options": [
+                {
+                  "label": "832x480",
+                  "value": "832x480"
+                },
+                {
+                  "label": "480x832",
+                  "value": "480x832"
+                },
+                {
+                  "label": "1280x704",
+                  "value": "1280x704"
+                }
+              ]
+            },
+            {
+              "key": "steps",
+              "label": "采样步数",
+              "type": "number",
+              "defaultValue": 20,
+              "min": 4,
+              "max": 60,
+              "step": 1
+            },
+            {
+              "key": "durationSec",
+              "label": "时长（秒）",
+              "type": "number",
+              "defaultValue": 5,
+              "min": 1,
+              "max": 10,
+              "step": 1
+            },
+            {
+              "key": "seed",
+              "label": "随机种子（-1 随机）",
+              "type": "number",
+              "defaultValue": -1,
+              "min": -1,
+              "max": 4294967295,
+              "step": 1
+            }
+          ]
+        },
+        {
+          "id": "i2v",
+          "label": "图生视频",
+          "outputType": "video",
+          "gpuPresets": {},
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "提示词",
+              "type": "textarea",
+              "required": true
+            },
+            {
+              "key": "firstFrame",
+              "type": "image",
+              "required": true,
+              "label": "首帧"
+            },
+            {
+              "key": "resolution",
+              "label": "分辨率",
+              "type": "select",
+              "defaultValue": "832x480",
+              "options": [
+                {
+                  "label": "832x480",
+                  "value": "832x480"
+                },
+                {
+                  "label": "480x832",
+                  "value": "480x832"
+                },
+                {
+                  "label": "1280x704",
+                  "value": "1280x704"
+                }
+              ]
+            },
+            {
+              "key": "steps",
+              "label": "采样步数",
+              "type": "number",
+              "defaultValue": 20,
+              "min": 4,
+              "max": 60,
+              "step": 1
+            },
+            {
+              "key": "durationSec",
+              "label": "时长（秒）",
+              "type": "number",
+              "defaultValue": 5,
+              "min": 1,
+              "max": 10,
+              "step": 1
+            },
+            {
+              "key": "seed",
+              "label": "随机种子（-1 随机）",
+              "type": "number",
+              "defaultValue": -1,
+              "min": -1,
+              "max": 4294967295,
+              "step": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wan-2.2-14b",
+      "name": "Wan 2.2 T2V · 14B",
+      "recipeStatus": "template_needs_pin",
+      "modality": "video",
+      "summary": "高低噪双阶段视频（待实卡验证）",
+      "recommendedFor": [
+        "高低噪双阶段视频"
+      ],
+      "license": "Apache-2.0",
+      "recipeVersion": "1.2.0-preview.1",
+      "pinnedEnv": {
+        "engine": "comfyui",
+        "repoUrl": "https://github.com/Comfy-Org/ComfyUI",
+        "engineCommit": "d54bc8caa78b93b53f1c04a6e807331fa6d2922d",
+        "customNodes": [],
+        "pythonPackages": [
+          "aiohappyeyeballs==2.7.1",
+          "aiohttp==3.14.5",
+          "aiosignal==1.4.0",
+          "alembic==1.20.1",
+          "annotated-doc==0.0.7",
+          "annotated-types==0.8.0",
+          "anyio==4.16.0",
+          "attrs==26.1.0",
+          "av==19.1.0",
+          "blake3==1.0.12",
+          "certifi==2026.11.20",
+          "charset-normalizer==3.5.3",
+          "click==8.5.1",
+          "comfy-aimdo==0.6.2",
+          "comfy-angle==0.1.1",
+          "comfy-kitchen==0.2.44",
+          "comfyui-embedded-docs==0.5.20",
+          "comfyui-frontend-package==1.62.3",
+          "comfyui-workflow-templates==0.11.139",
+          "comfyui-workflow-templates-core==0.3.428",
+          "comfyui-workflow-templates-json==0.1.163",
+          "comfyui-workflow-templates-media-api==0.3.84",
+          "comfyui-workflow-templates-media-assets-01==0.1.48",
+          "comfyui-workflow-templates-media-assets-02==0.1.36",
+          "comfyui-workflow-templates-media-assets-03==0.1.19",
+          "comfyui-workflow-templates-media-image==0.3.160",
+          "comfyui-workflow-templates-media-other==0.3.229",
+          "comfyui-workflow-templates-media-video==0.3.101",
+          "einops==0.8.2",
+          "filelock==4.6.1",
+          "frozenlist==1.8.0",
+          "fsspec==2026.9.0",
+          "h11==0.16.0",
+          "hf-xet==1.8.2",
+          "httpcore2==2.18.1",
+          "httpx2==2.18.1",
+          "huggingface-hub==2.8.0",
+          "idna==3.22",
+          "jinja2==3.1.6",
+          "kernels==0.19.3",
+          "kornia==0.9.2",
+          "kornia-rs==0.2.0",
+          "mako==1.4.3",
+          "markdown-it-py==4.4.0",
+          "markupsafe==3.0.4",
+          "mdurl==0.1.2",
+          "mpmath==1.3.0",
+          "multidict==7.3.0",
+          "networkx==3.7",
+          "numpy==2.5.5",
+          "nvidia-cublas==13.0.0.19",
+          "nvidia-cuda-cupti==13.0.48",
+          "nvidia-cuda-nvrtc==13.0.48",
+          "nvidia-cuda-runtime==13.0.48",
+          "nvidia-cudnn-cu13==9.13.0.50",
+          "nvidia-cufft==12.0.0.15",
+          "nvidia-cufile==1.15.0.42",
+          "nvidia-curand==10.4.0.35",
+          "nvidia-cusolver==12.0.3.29",
+          "nvidia-cusparse==12.6.2.49",
+          "nvidia-cusparselt-cu13==0.8.0",
+          "nvidia-nccl-cu13==2.27.7",
+          "nvidia-nvjitlink==13.0.39",
+          "nvidia-nvshmem-cu13==3.3.24",
+          "nvidia-nvtx==13.0.39",
+          "packaging==26.4",
+          "pillow==13.0.0",
+          "propcache==0.5.4",
+          "psutil==7.2.2",
+          "pydantic==2.14.4",
+          "pydantic-core==2.50.5",
+          "pydantic-settings==2.16.4",
+          "pygments==2.21.0",
+          "pyopengl==4.0.0",
+          "python-dotenv==1.2.4",
+          "pyyaml==6.0.5",
+          "regex==2026.12.10",
+          "requests==2.34.2",
+          "rich==15.0.0",
+          "safetensors==0.8.0",
+          "scipy==1.18.1",
+          "sentencepiece==0.2.3",
+          "setuptools==84.2.1",
+          "shellingham==1.5.4",
+          "simpleeval==1.0.8",
+          "spandrel==0.4.2",
+          "sqlalchemy==2.1.10",
+          "sympy==1.14.0",
+          "tokenizers==0.23.3",
+          "tomlkit==0.15.3",
+          "torch==2.9.1+cu130",
+          "torchaudio==2.9.1+cu130",
+          "torchsde==0.2.6",
+          "torchvision==0.24.1+cu130",
+          "tqdm==4.70.2",
+          "trampoline==0.1.2",
+          "transformers==5.27.1",
+          "triton==3.5.1",
+          "truststore==0.10.5",
+          "typer==0.29.4",
+          "typing-extensions==4.16.0",
+          "typing-inspection==0.4.5",
+          "urllib3==2.8.1",
+          "yarl==1.25.1"
+        ]
+      },
+      "variants": [
+        {
+          "id": "14b-fp8",
+          "label": "14B-FP8",
+          "quantization": "FP8",
+          "minVramGb": 22,
+          "recommendedGpus": [
+            "L4",
+            "A100_40G",
+            "A100_80G",
+            "H100"
+          ],
+          "totalSizeBytes": 35577569479,
+          "files": [
+            {
+              "id": "high",
+              "role": "diffusion_model",
+              "filename": "wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors",
+              "driveRelativePath": "wan-2.2-14b/14b-fp8/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors",
+              "sizeBytes": 14293923632,
+              "sha256": "cad711ae211c8b23455ec68cd6a190a33a3d874234a77eb57266d73f8f0e6c9f",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/diffusion_models/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors"
+            },
+            {
+              "id": "low",
+              "role": "diffusion_model",
+              "filename": "wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors",
+              "driveRelativePath": "wan-2.2-14b/14b-fp8/wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors",
+              "sizeBytes": 14293923632,
+              "sha256": "e71b96d7c82e638694c5e7fb98fac4bfb0e4ddc5fbbb4b1df40da8f0f1278a97",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/diffusion_models/wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors"
+            },
+            {
+              "id": "umt5",
+              "role": "text_encoder",
+              "filename": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "driveRelativePath": "wan-2.2-14b/14b-fp8/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "sizeBytes": 6735906897,
+              "sha256": "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+            },
+            {
+              "id": "vae",
+              "role": "vae",
+              "filename": "wan_2.1_vae.safetensors",
+              "driveRelativePath": "wan-2.2-14b/14b-fp8/wan_2.1_vae.safetensors",
+              "sizeBytes": 253815318,
+              "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/5df3a4a3ed0628002308022198249dbbbd045d09/split_files/vae/wan_2.1_vae.safetensors"
+            }
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t2v",
+          "label": "文生视频",
+          "outputType": "video",
+          "gpuPresets": {},
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "提示词",
+              "type": "textarea",
+              "required": true
+            },
+            {
+              "key": "resolution",
+              "label": "分辨率",
+              "type": "select",
+              "defaultValue": "832x480",
+              "options": [
+                {
+                  "label": "832x480",
+                  "value": "832x480"
+                },
+                {
+                  "label": "480x832",
+                  "value": "480x832"
+                },
+                {
+                  "label": "1280x704",
+                  "value": "1280x704"
+                }
+              ]
+            },
+            {
+              "key": "steps",
+              "label": "采样步数",
+              "type": "number",
+              "defaultValue": 20,
+              "min": 4,
+              "max": 60,
+              "step": 1
+            },
+            {
+              "key": "durationSec",
+              "label": "时长（秒）",
+              "type": "number",
+              "defaultValue": 5,
+              "min": 1,
+              "max": 10,
+              "step": 1
+            },
+            {
+              "key": "seed",
+              "label": "随机种子（-1 随机）",
+              "type": "number",
+              "defaultValue": -1,
+              "min": -1,
+              "max": 4294967295,
+              "step": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "flux-2-klein",
+      "name": "FLUX.2 Klein · 4B",
+      "recipeStatus": "template_needs_pin",
+      "modality": "image",
+      "summary": "快速生图与上下文改图（待实卡验证）",
+      "recommendedFor": [
+        "快速生图与上下文改图"
+      ],
+      "license": "Apache-2.0",
+      "recipeVersion": "1.2.0-preview.1",
+      "pinnedEnv": {
+        "engine": "comfyui",
+        "repoUrl": "https://github.com/Comfy-Org/ComfyUI",
+        "engineCommit": "d54bc8caa78b93b53f1c04a6e807331fa6d2922d",
+        "customNodes": [],
+        "pythonPackages": [
+          "aiohappyeyeballs==2.7.1",
+          "aiohttp==3.14.5",
+          "aiosignal==1.4.0",
+          "alembic==1.20.1",
+          "annotated-doc==0.0.7",
+          "annotated-types==0.8.0",
+          "anyio==4.16.0",
+          "attrs==26.1.0",
+          "av==19.1.0",
+          "blake3==1.0.12",
+          "certifi==2026.11.20",
+          "charset-normalizer==3.5.3",
+          "click==8.5.1",
+          "comfy-aimdo==0.6.2",
+          "comfy-angle==0.1.1",
+          "comfy-kitchen==0.2.44",
+          "comfyui-embedded-docs==0.5.20",
+          "comfyui-frontend-package==1.62.3",
+          "comfyui-workflow-templates==0.11.139",
+          "comfyui-workflow-templates-core==0.3.428",
+          "comfyui-workflow-templates-json==0.1.163",
+          "comfyui-workflow-templates-media-api==0.3.84",
+          "comfyui-workflow-templates-media-assets-01==0.1.48",
+          "comfyui-workflow-templates-media-assets-02==0.1.36",
+          "comfyui-workflow-templates-media-assets-03==0.1.19",
+          "comfyui-workflow-templates-media-image==0.3.160",
+          "comfyui-workflow-templates-media-other==0.3.229",
+          "comfyui-workflow-templates-media-video==0.3.101",
+          "einops==0.8.2",
+          "filelock==4.6.1",
+          "frozenlist==1.8.0",
+          "fsspec==2026.9.0",
+          "h11==0.16.0",
+          "hf-xet==1.8.2",
+          "httpcore2==2.18.1",
+          "httpx2==2.18.1",
+          "huggingface-hub==2.8.0",
+          "idna==3.22",
+          "jinja2==3.1.6",
+          "kernels==0.19.3",
+          "kornia==0.9.2",
+          "kornia-rs==0.2.0",
+          "mako==1.4.3",
+          "markdown-it-py==4.4.0",
+          "markupsafe==3.0.4",
+          "mdurl==0.1.2",
+          "mpmath==1.3.0",
+          "multidict==7.3.0",
+          "networkx==3.7",
+          "numpy==2.5.5",
+          "nvidia-cublas==13.0.0.19",
+          "nvidia-cuda-cupti==13.0.48",
+          "nvidia-cuda-nvrtc==13.0.48",
+          "nvidia-cuda-runtime==13.0.48",
+          "nvidia-cudnn-cu13==9.13.0.50",
+          "nvidia-cufft==12.0.0.15",
+          "nvidia-cufile==1.15.0.42",
+          "nvidia-curand==10.4.0.35",
+          "nvidia-cusolver==12.0.3.29",
+          "nvidia-cusparse==12.6.2.49",
+          "nvidia-cusparselt-cu13==0.8.0",
+          "nvidia-nccl-cu13==2.27.7",
+          "nvidia-nvjitlink==13.0.39",
+          "nvidia-nvshmem-cu13==3.3.24",
+          "nvidia-nvtx==13.0.39",
+          "packaging==26.4",
+          "pillow==13.0.0",
+          "propcache==0.5.4",
+          "psutil==7.2.2",
+          "pydantic==2.14.4",
+          "pydantic-core==2.50.5",
+          "pydantic-settings==2.16.4",
+          "pygments==2.21.0",
+          "pyopengl==4.0.0",
+          "python-dotenv==1.2.4",
+          "pyyaml==6.0.5",
+          "regex==2026.12.10",
+          "requests==2.34.2",
+          "rich==15.0.0",
+          "safetensors==0.8.0",
+          "scipy==1.18.1",
+          "sentencepiece==0.2.3",
+          "setuptools==84.2.1",
+          "shellingham==1.5.4",
+          "simpleeval==1.0.8",
+          "spandrel==0.4.2",
+          "sqlalchemy==2.1.10",
+          "sympy==1.14.0",
+          "tokenizers==0.23.3",
+          "tomlkit==0.15.3",
+          "torch==2.9.1+cu130",
+          "torchaudio==2.9.1+cu130",
+          "torchsde==0.2.6",
+          "torchvision==0.24.1+cu130",
+          "tqdm==4.70.2",
+          "trampoline==0.1.2",
+          "transformers==5.27.1",
+          "triton==3.5.1",
+          "truststore==0.10.5",
+          "typer==0.29.4",
+          "typing-extensions==4.16.0",
+          "typing-inspection==0.4.5",
+          "urllib3==2.8.1",
+          "yarl==1.25.1"
+        ]
+      },
+      "variants": [
+        {
+          "id": "4b-fp8",
+          "label": "4B-FP8",
+          "quantization": "FP8",
+          "minVramGb": 12,
+          "recommendedGpus": [
+            "T4",
+            "L4",
+            "A100_40G",
+            "A100_80G",
+            "H100"
+          ],
+          "totalSizeBytes": 12451817860,
+          "files": [
+            {
+              "id": "dit",
+              "role": "diffusion_model",
+              "filename": "flux-2-klein-4b-fp8.safetensors",
+              "driveRelativePath": "flux-2-klein/4b-fp8/flux-2-klein-4b-fp8.safetensors",
+              "sizeBytes": 4070624520,
+              "sha256": "97ed34fe0567e436200f2faee3939b88f2b5d99f8af2a4dc16532c4245c0ccb6",
+              "downloadUrl": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4b-fp8/resolve/5b4408e59397a4a37ccb46afe426d8ed86379441/flux-2-klein-4b-fp8.safetensors"
+            },
+            {
+              "id": "text",
+              "role": "text_encoder",
+              "filename": "qwen_3_4b.safetensors",
+              "driveRelativePath": "flux-2-klein/4b-fp8/qwen_3_4b.safetensors",
+              "sizeBytes": 8044982048,
+              "sha256": "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/5b3abca5c0dc1ecd4eaf3340868d09063fc1c965/split_files/text_encoders/qwen_3_4b.safetensors"
+            },
+            {
+              "id": "vae",
+              "role": "vae",
+              "filename": "flux2-vae.safetensors",
+              "driveRelativePath": "flux-2-klein/4b-fp8/flux2-vae.safetensors",
+              "sizeBytes": 336211292,
+              "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Flux-2-Klein-4B/resolve/5b3abca5c0dc1ecd4eaf3340868d09063fc1c965/split_files/vae/flux2-vae.safetensors"
+            }
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t2i",
+          "label": "文生图",
+          "outputType": "image",
+          "gpuPresets": {},
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "提示词",
+              "type": "textarea",
+              "required": true
+            },
+            {
+              "key": "aspect",
+              "label": "分辨率",
+              "type": "select",
+              "defaultValue": "1024x1024",
+              "options": [
+                {
+                  "label": "1024x1024",
+                  "value": "1024x1024"
+                },
+                {
+                  "label": "832x1216",
+                  "value": "832x1216"
+                },
+                {
+                  "label": "1216x832",
+                  "value": "1216x832"
+                }
+              ]
+            },
+            {
+              "key": "steps",
+              "label": "采样步数",
+              "type": "number",
+              "defaultValue": 4,
+              "min": 1,
+              "max": 30,
+              "step": 1
+            },
+            {
+              "key": "seed",
+              "label": "随机种子（-1 随机）",
+              "type": "number",
+              "defaultValue": -1,
+              "min": -1,
+              "max": 4294967295,
+              "step": 1
+            }
+          ]
+        },
+        {
+          "id": "i2i",
+          "label": "参考改图",
+          "outputType": "image",
+          "gpuPresets": {},
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "提示词",
+              "type": "textarea",
+              "required": true
+            },
+            {
+              "key": "refImage",
+              "label": "参考图",
+              "type": "image",
+              "required": true
+            },
+            {
+              "key": "aspect",
+              "label": "分辨率",
+              "type": "select",
+              "defaultValue": "1024x1024",
+              "options": [
+                {
+                  "label": "1024x1024",
+                  "value": "1024x1024"
+                },
+                {
+                  "label": "832x1216",
+                  "value": "832x1216"
+                },
+                {
+                  "label": "1216x832",
+                  "value": "1216x832"
+                }
+              ]
+            },
+            {
+              "key": "steps",
+              "label": "采样步数",
+              "type": "number",
+              "defaultValue": 4,
+              "min": 1,
+              "max": 30,
+              "step": 1
+            },
+            {
+              "key": "seed",
+              "label": "随机种子（-1 随机）",
+              "type": "number",
+              "defaultValue": -1,
+              "min": -1,
+              "max": 4294967295,
+              "step": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "flux-kontext",
+      "name": "FLUX.1 Kontext Dev",
+      "recipeStatus": "template_needs_pin",
+      "modality": "image",
+      "summary": "保持角色一致性的指令改图（待实卡验证）",
+      "recommendedFor": [
+        "保持角色一致性的指令改图"
+      ],
+      "license": "FLUX.1 [dev] Non-Commercial License",
+      "recipeVersion": "1.2.0-preview.1",
+      "pinnedEnv": {
+        "engine": "comfyui",
+        "repoUrl": "https://github.com/Comfy-Org/ComfyUI",
+        "engineCommit": "d54bc8caa78b93b53f1c04a6e807331fa6d2922d",
+        "customNodes": [],
+        "pythonPackages": [
+          "aiohappyeyeballs==2.7.1",
+          "aiohttp==3.14.5",
+          "aiosignal==1.4.0",
+          "alembic==1.20.1",
+          "annotated-doc==0.0.7",
+          "annotated-types==0.8.0",
+          "anyio==4.16.0",
+          "attrs==26.1.0",
+          "av==19.1.0",
+          "blake3==1.0.12",
+          "certifi==2026.11.20",
+          "charset-normalizer==3.5.3",
+          "click==8.5.1",
+          "comfy-aimdo==0.6.2",
+          "comfy-angle==0.1.1",
+          "comfy-kitchen==0.2.44",
+          "comfyui-embedded-docs==0.5.20",
+          "comfyui-frontend-package==1.62.3",
+          "comfyui-workflow-templates==0.11.139",
+          "comfyui-workflow-templates-core==0.3.428",
+          "comfyui-workflow-templates-json==0.1.163",
+          "comfyui-workflow-templates-media-api==0.3.84",
+          "comfyui-workflow-templates-media-assets-01==0.1.48",
+          "comfyui-workflow-templates-media-assets-02==0.1.36",
+          "comfyui-workflow-templates-media-assets-03==0.1.19",
+          "comfyui-workflow-templates-media-image==0.3.160",
+          "comfyui-workflow-templates-media-other==0.3.229",
+          "comfyui-workflow-templates-media-video==0.3.101",
+          "einops==0.8.2",
+          "filelock==4.6.1",
+          "frozenlist==1.8.0",
+          "fsspec==2026.9.0",
+          "h11==0.16.0",
+          "hf-xet==1.8.2",
+          "httpcore2==2.18.1",
+          "httpx2==2.18.1",
+          "huggingface-hub==2.8.0",
+          "idna==3.22",
+          "jinja2==3.1.6",
+          "kernels==0.19.3",
+          "kornia==0.9.2",
+          "kornia-rs==0.2.0",
+          "mako==1.4.3",
+          "markdown-it-py==4.4.0",
+          "markupsafe==3.0.4",
+          "mdurl==0.1.2",
+          "mpmath==1.3.0",
+          "multidict==7.3.0",
+          "networkx==3.7",
+          "numpy==2.5.5",
+          "nvidia-cublas==13.0.0.19",
+          "nvidia-cuda-cupti==13.0.48",
+          "nvidia-cuda-nvrtc==13.0.48",
+          "nvidia-cuda-runtime==13.0.48",
+          "nvidia-cudnn-cu13==9.13.0.50",
+          "nvidia-cufft==12.0.0.15",
+          "nvidia-cufile==1.15.0.42",
+          "nvidia-curand==10.4.0.35",
+          "nvidia-cusolver==12.0.3.29",
+          "nvidia-cusparse==12.6.2.49",
+          "nvidia-cusparselt-cu13==0.8.0",
+          "nvidia-nccl-cu13==2.27.7",
+          "nvidia-nvjitlink==13.0.39",
+          "nvidia-nvshmem-cu13==3.3.24",
+          "nvidia-nvtx==13.0.39",
+          "packaging==26.4",
+          "pillow==13.0.0",
+          "propcache==0.5.4",
+          "psutil==7.2.2",
+          "pydantic==2.14.4",
+          "pydantic-core==2.50.5",
+          "pydantic-settings==2.16.4",
+          "pygments==2.21.0",
+          "pyopengl==4.0.0",
+          "python-dotenv==1.2.4",
+          "pyyaml==6.0.5",
+          "regex==2026.12.10",
+          "requests==2.34.2",
+          "rich==15.0.0",
+          "safetensors==0.8.0",
+          "scipy==1.18.1",
+          "sentencepiece==0.2.3",
+          "setuptools==84.2.1",
+          "shellingham==1.5.4",
+          "simpleeval==1.0.8",
+          "spandrel==0.4.2",
+          "sqlalchemy==2.1.10",
+          "sympy==1.14.0",
+          "tokenizers==0.23.3",
+          "tomlkit==0.15.3",
+          "torch==2.9.1+cu130",
+          "torchaudio==2.9.1+cu130",
+          "torchsde==0.2.6",
+          "torchvision==0.24.1+cu130",
+          "tqdm==4.70.2",
+          "trampoline==0.1.2",
+          "transformers==5.27.1",
+          "triton==3.5.1",
+          "truststore==0.10.5",
+          "typer==0.29.4",
+          "typing-extensions==4.16.0",
+          "typing-inspection==0.4.5",
+          "urllib3==2.8.1",
+          "yarl==1.25.1"
+        ]
+      },
+      "variants": [
+        {
+          "id": "fp8",
+          "label": "FP8",
+          "quantization": "FP8",
+          "minVramGb": 15,
+          "recommendedGpus": [
+            "T4",
+            "L4",
+            "A100_40G",
+            "A100_80G",
+            "H100"
+          ],
+          "totalSizeBytes": 17643437364,
+          "files": [
+            {
+              "id": "dit",
+              "role": "diffusion_model",
+              "filename": "flux1-dev-kontext_fp8_scaled.safetensors",
+              "driveRelativePath": "flux-kontext/fp8/flux1-dev-kontext_fp8_scaled.safetensors",
+              "sizeBytes": 11904640136,
+              "sha256": "630ba795ec64283b4230ea23cf79406c2c68b7c578229ed139f30043eadb30a2",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Flux-1-Kontext-Dev/resolve/795e390e4a1200720e40af3780d5d8b96bc13ae3/split_files/diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors"
+            },
+            {
+              "id": "clip",
+              "role": "text_encoder",
+              "filename": "clip_l.safetensors",
+              "driveRelativePath": "flux-kontext/fp8/clip_l.safetensors",
+              "sizeBytes": 246144152,
+              "sha256": "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd",
+              "downloadUrl": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors"
+            },
+            {
+              "id": "t5",
+              "role": "text_encoder",
+              "filename": "t5xxl_fp8_e4m3fn_scaled.safetensors",
+              "driveRelativePath": "flux-kontext/fp8/t5xxl_fp8_e4m3fn_scaled.safetensors",
+              "sizeBytes": 5157348688,
+              "sha256": "a498f0485dc9536735258018417c3fd7758dc3bccc0a645feaa472b34955557a",
+              "downloadUrl": "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors"
+            },
+            {
+              "id": "vae",
+              "role": "vae",
+              "filename": "ae.safetensors",
+              "driveRelativePath": "flux-kontext/fp8/ae.safetensors",
+              "sizeBytes": 335304388,
+              "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors"
+            }
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "i2i",
+          "label": "指令改图",
+          "outputType": "image",
+          "gpuPresets": {},
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "提示词",
+              "type": "textarea",
+              "required": true
+            },
+            {
+              "key": "refImage",
+              "label": "参考图",
+              "type": "image",
+              "required": true
+            },
+            {
+              "key": "steps",
+              "label": "采样步数",
+              "type": "number",
+              "defaultValue": 20,
+              "min": 1,
+              "max": 60,
+              "step": 1
+            },
+            {
+              "key": "seed",
+              "label": "随机种子（-1 随机）",
+              "type": "number",
+              "defaultValue": -1,
+              "min": -1,
+              "max": 4294967295,
+              "step": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ace-step-1.5",
+      "name": "ACE-Step 1.5 Turbo",
+      "recipeStatus": "template_needs_pin",
+      "modality": "audio",
+      "summary": "歌曲、人声和背景音乐（待实卡验证）",
+      "recommendedFor": [
+        "歌曲、人声和背景音乐"
+      ],
+      "license": "Apache-2.0",
+      "recipeVersion": "1.2.0-preview.1",
+      "pinnedEnv": {
+        "engine": "comfyui",
+        "repoUrl": "https://github.com/Comfy-Org/ComfyUI",
+        "engineCommit": "d54bc8caa78b93b53f1c04a6e807331fa6d2922d",
+        "customNodes": [],
+        "pythonPackages": [
+          "aiohappyeyeballs==2.7.1",
+          "aiohttp==3.14.5",
+          "aiosignal==1.4.0",
+          "alembic==1.20.1",
+          "annotated-doc==0.0.7",
+          "annotated-types==0.8.0",
+          "anyio==4.16.0",
+          "attrs==26.1.0",
+          "av==19.1.0",
+          "blake3==1.0.12",
+          "certifi==2026.11.20",
+          "charset-normalizer==3.5.3",
+          "click==8.5.1",
+          "comfy-aimdo==0.6.2",
+          "comfy-angle==0.1.1",
+          "comfy-kitchen==0.2.44",
+          "comfyui-embedded-docs==0.5.20",
+          "comfyui-frontend-package==1.62.3",
+          "comfyui-workflow-templates==0.11.139",
+          "comfyui-workflow-templates-core==0.3.428",
+          "comfyui-workflow-templates-json==0.1.163",
+          "comfyui-workflow-templates-media-api==0.3.84",
+          "comfyui-workflow-templates-media-assets-01==0.1.48",
+          "comfyui-workflow-templates-media-assets-02==0.1.36",
+          "comfyui-workflow-templates-media-assets-03==0.1.19",
+          "comfyui-workflow-templates-media-image==0.3.160",
+          "comfyui-workflow-templates-media-other==0.3.229",
+          "comfyui-workflow-templates-media-video==0.3.101",
+          "einops==0.8.2",
+          "filelock==4.6.1",
+          "frozenlist==1.8.0",
+          "fsspec==2026.9.0",
+          "h11==0.16.0",
+          "hf-xet==1.8.2",
+          "httpcore2==2.18.1",
+          "httpx2==2.18.1",
+          "huggingface-hub==2.8.0",
+          "idna==3.22",
+          "jinja2==3.1.6",
+          "kernels==0.19.3",
+          "kornia==0.9.2",
+          "kornia-rs==0.2.0",
+          "mako==1.4.3",
+          "markdown-it-py==4.4.0",
+          "markupsafe==3.0.4",
+          "mdurl==0.1.2",
+          "mpmath==1.3.0",
+          "multidict==7.3.0",
+          "networkx==3.7",
+          "numpy==2.5.5",
+          "nvidia-cublas==13.0.0.19",
+          "nvidia-cuda-cupti==13.0.48",
+          "nvidia-cuda-nvrtc==13.0.48",
+          "nvidia-cuda-runtime==13.0.48",
+          "nvidia-cudnn-cu13==9.13.0.50",
+          "nvidia-cufft==12.0.0.15",
+          "nvidia-cufile==1.15.0.42",
+          "nvidia-curand==10.4.0.35",
+          "nvidia-cusolver==12.0.3.29",
+          "nvidia-cusparse==12.6.2.49",
+          "nvidia-cusparselt-cu13==0.8.0",
+          "nvidia-nccl-cu13==2.27.7",
+          "nvidia-nvjitlink==13.0.39",
+          "nvidia-nvshmem-cu13==3.3.24",
+          "nvidia-nvtx==13.0.39",
+          "packaging==26.4",
+          "pillow==13.0.0",
+          "propcache==0.5.4",
+          "psutil==7.2.2",
+          "pydantic==2.14.4",
+          "pydantic-core==2.50.5",
+          "pydantic-settings==2.16.4",
+          "pygments==2.21.0",
+          "pyopengl==4.0.0",
+          "python-dotenv==1.2.4",
+          "pyyaml==6.0.5",
+          "regex==2026.12.10",
+          "requests==2.34.2",
+          "rich==15.0.0",
+          "safetensors==0.8.0",
+          "scipy==1.18.1",
+          "sentencepiece==0.2.3",
+          "setuptools==84.2.1",
+          "shellingham==1.5.4",
+          "simpleeval==1.0.8",
+          "spandrel==0.4.2",
+          "sqlalchemy==2.1.10",
+          "sympy==1.14.0",
+          "tokenizers==0.23.3",
+          "tomlkit==0.15.3",
+          "torch==2.9.1+cu130",
+          "torchaudio==2.9.1+cu130",
+          "torchsde==0.2.6",
+          "torchvision==0.24.1+cu130",
+          "tqdm==4.70.2",
+          "trampoline==0.1.2",
+          "transformers==5.27.1",
+          "triton==3.5.1",
+          "truststore==0.10.5",
+          "typer==0.29.4",
+          "typing-extensions==4.16.0",
+          "typing-inspection==0.4.5",
+          "urllib3==2.8.1",
+          "yarl==1.25.1"
+        ]
+      },
+      "variants": [
+        {
+          "id": "turbo-aio",
+          "label": "TURBO-AIO",
+          "quantization": "BF16",
+          "minVramGb": 12,
+          "recommendedGpus": [
+            "T4",
+            "L4",
+            "A100_40G",
+            "A100_80G",
+            "H100"
+          ],
+          "totalSizeBytes": 10025478736,
+          "files": [
+            {
+              "id": "ace",
+              "role": "checkpoint",
+              "filename": "ace_step_1.5_turbo_aio.safetensors",
+              "driveRelativePath": "ace-step-1.5/turbo-aio/ace_step_1.5_turbo_aio.safetensors",
+              "sizeBytes": 10025478736,
+              "sha256": "67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc",
+              "downloadUrl": "https://huggingface.co/Comfy-Org/ACE-Step-1.5/resolve/371bb1680f8c88d8c1083f6ffb6330d3d55bff76/checkpoints/ace_step_1.5_turbo_aio.safetensors"
+            }
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "id": "t2a",
+          "label": "生成音乐",
+          "outputType": "audio",
+          "gpuPresets": {},
+          "inputs": [
+            {
+              "key": "prompt",
+              "label": "音乐风格",
+              "type": "textarea",
+              "required": true
+            },
+            {
+              "key": "lyrics",
+              "label": "歌词（可选）",
+              "type": "textarea",
+              "defaultValue": ""
+            },
+            {
+              "key": "language",
+              "label": "歌词语言",
+              "type": "select",
+              "defaultValue": "zh",
+              "options": [
+                {
+                  "label": "中文",
+                  "value": "zh"
+                },
+                {
+                  "label": "英文",
+                  "value": "en"
+                },
+                {
+                  "label": "日文",
+                  "value": "ja"
+                }
+              ]
+            },
+            {
+              "key": "bpm",
+              "label": "每分钟节拍",
+              "type": "number",
+              "defaultValue": 120,
+              "min": 40,
+              "max": 240,
+              "step": 1
+            },
+            {
+              "key": "durationSec",
+              "label": "时长（秒）",
+              "type": "number",
+              "defaultValue": 60,
+              "min": 5,
+              "max": 300,
+              "step": 1
+            },
+            {
+              "key": "steps",
+              "label": "采样步数",
+              "type": "number",
+              "defaultValue": 8,
+              "min": 4,
+              "max": 30,
+              "step": 1
+            },
+            {
+              "key": "seed",
+              "label": "随机种子（-1 随机）",
+              "type": "number",
+              "defaultValue": -1,
+              "min": -1,
+              "max": 4294967295,
+              "step": 1
+            }
+          ]
         }
       ]
     }

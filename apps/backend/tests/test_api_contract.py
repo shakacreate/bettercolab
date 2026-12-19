@@ -92,6 +92,8 @@ def test_ws_events_match_schema(tmp_path):
                             "ramUsedGb": 1, "ramTotalGb": 12, "driveUsedGb": 3, "driveTotalGb": 30,
                             "cuRemaining": 20, "cuBurnRatePerHour": 1, "idleRemainingSeconds": 1800}
         },
+        "queue.updated": {"pending": ["a"], "paused": False, "autoDisconnect": False,
+                          "pauseOnError": True, "releasing": False},
         "job.progress": {"jobId": "abc", "progress": 0.5, "stepLabel": "sampling"},
         "job.completed": {"jobId": "abc", "localOutputPath": "fixture.png"},
         "job.failed": {"jobId": "abc", "errorMessage": "fixture"},

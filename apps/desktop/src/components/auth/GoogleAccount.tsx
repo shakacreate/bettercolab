@@ -32,7 +32,7 @@ async function openOfficialUrl(url: string) {
 async function openOAuthConfigFolder(): Promise<string> {
   const tauriWindow = window as unknown as { __TAURI_INTERNALS__?: unknown };
   if (!tauriWindow.__TAURI_INTERNALS__) {
-    return '浏览器预览模式下，请在本机应用配置目录中将下载的客户端 JSON 命名为 google-oauth-client.json。';
+    return '浏览器预览模式下，请在运行后端的用户主目录下的 .bettercolab 目录中将下载的客户端 JSON 命名为 google-oauth-client.json。';
   }
   const { invoke } = await import('@tauri-apps/api/core');
   const dir = await invoke<string>('get_oauth_config_dir');
@@ -339,7 +339,7 @@ export function GoogleAccountDialog() {
               >
                 <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                   高级模式供已拥有 Google Colab scope 权限的自备桌面应用使用：在 Google Cloud 控制台下载「桌面应用」OAuth JSON，重命名为{' '}
-                  <code className="font-mono font-semibold">google-oauth-client.json</code> 后放入配置目录（请勿把密钥粘贴到聊天框）。
+                  <code className="font-mono font-semibold">google-oauth-client.json</code> 后放入配置目录。已设置 BETTERCOLAB_GOOGLE_OAUTH_CONFIG 时按指定文件名保存。授权 Drive 时请选择同一账号。请勿将配置文件放入源码或聊天框。
                 </p>
                 {auth.customClientConfigured === false && (
                   <p className="text-[13px] font-semibold" style={{ color: 'var(--warn)' }}>
