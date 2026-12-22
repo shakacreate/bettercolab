@@ -1,3 +1,7 @@
+import { Director, Storyboard } from '../components/Director';
+import type { Shot } from '../types/bettercolab';
+import { LocalWriter } from '../components/LocalWriter';
+import { BatchGrid, BatchSettings, QueuePanel } from '../components/QueuePanel';
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
@@ -88,20 +92,6 @@ const StageMediaPreview: React.FC<{
   );
 };
 
-async function openFolderViaTauriOrNotify(path: string, fallbackNotify: () => void) {
-  try {
-    const tauriWindow = window as unknown as { __TAURI_INTERNALS__?: unknown };
-    if (tauriWindow.__TAURI_INTERNALS__) {
-      const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('open_local_folder', { path });
-      return;
-    }
-  } catch {
-    // 浏览器预览模式降级提示
-  }
-  fallbackNotify();
-}
-
 export const StudioPage: React.FC = () => {
   const {
     activeModel,
@@ -110,14 +100,14 @@ export const StudioPage: React.FC = () => {
     setActiveTaskId,
     draftParams,
     setDraftParams,
-    mediaPreviews,
+    mediaPreviews, effectiveOutput,
     setMediaPreview,
     clearMediaPreview,
     fillExamplePrompt,
     applyGpuPreset,
     submitJob,
     cancelJob,
-    jobs,
+    jobs, models, gallery, queue, easySource, setEasySource,
     colab,
     config,
     backendMode,
@@ -127,9 +117,10 @@ export const StudioPage: React.FC = () => {
     verifyingTarget,
     verifyProgressNote,
     openVerifyDrawer,
+    importWorkflow,
     autoConnectAndPrepare,
     startDeploy,
-    switchModel,
+    switchModel, switchingModel,
     pipeline,
     preparingEnv,
     downloadProgress,
@@ -141,21 +132,66 @@ export const StudioPage: React.FC = () => {
   } = useApp();
 
   const [darkStage, setDarkStage] = useState(true);
+  const [parts, setParts] = useState(['','','','']);
+  const [shots, setShots] = useState<Shot[]>([]);
+  useEffect(() => { setParts(['','','','']); setShots([]); }, [activeModel.id, activeVariant.id, activeTaskId]);
+  const [count, setCount] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [mobileAdvancedOpen, setMobileAdvancedOpen] = useState(false);
 
   const currentTask = activeModel.tasks.find((t) => t.id === activeTaskId) ?? activeModel.tasks[0];
   const currentGpu = (colab.gpuTier === 'AUTO' ? 'A100_40G' : colab.gpuTier) as ConcreteGpuTier;
-  const compat = getCompatibility(activeVariant.minVramGb, currentGpu);
-  const currentVerify = verifyMap[activeModel.id]?.[activeVariant.id];
-  const workflowSupported = hasBuiltinWorkflow(activeModel.id);
+  const trial = !!config.experimentalT4H3 && activeModel.id==='minimax-h3' && activeVariant.id==='int8' && currentGpu==='T4';
+  const compat = trial ? {level:'warn',label:'T4 低显存实验 · 3 秒'} : getCompatibility(activeVariant.minVramGb, currentGpu);
+  const [folderNotice,notifyFolder]=useState('');
+  const [shownFolder,showFolder]=useState('');
+  const normalizeDir = (dir:string) => dir.replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();
+  const inFolder = gallery.filter(item => normalizeDir(item.localPath.replace(/[\\/][^\\/]+$/, '')) === normalizeDir(shownFolder));
+  const folderDetails = shownFolder && <details open className="text-sm rounded-xl border p-3 space-y-2">
+    <summary className="cursor-pointer">此目录内的画廊作品 · {inFolder.length}</summary>
+    <div className={'select-text break-all ' + (privacyBlur?'privacy-blur':'')}>{shownFolder}</div>
+    <ul className="max-h-36 overflow-y-auto">
+      {inFolder.map(item=><li key={item.id} className={'py-1 select-text break-all ' + (privacyBlur?'privacy-blur':'')}>
+        {item.localPath.split(/[\\/]/).pop()}</li>)}
+    </ul>
+    <button type="button" className="underline" onClick={()=>setNavPage('gallery')}>前往作品画廊</button>
+    <button type="button" className="ml-4 underline" onClick={()=>showFolder('')}>收起</button>
+  </details>;
+  async function folder(action:'choose'|'open'|'copy', path:string) {
+    try {
+      if(action==='copy'){await navigator.clipboard.writeText(path);notifyFolder('已复制实际目录');return}
+      const {invoke}=await import('@tauri-apps/api/core');
+      if(action==='choose'){
+        const value=await invoke<string|null>('choose_output_folder');
+        if(value) {updateConfig({localOutputDir:value});notifyFolder('已请求更改，请核对上方实际保存位置。')}
+      } else {
+        showFolder(path);
+        await invoke('open_local_folder',{path});
+        notifyFolder('已请求打开文件夹。若没有弹出窗口，可复制路径或查看下方列表。');
+      }
+    }catch(e){
+      const message = typeof e==='string'?e:'操作失败，请复制路径或在设置中手动填写。';
+      notifyFolder(message);appendLog('WARN','gallery_manager',message);
+    }
+  }
+  useEffect(()=>{
+    if(trial && ['t2v','i2v'].includes(activeTaskId)){
+      setDraftParams(prev=>({...prev,resolution:prev.resolution==='288x512'?'288x512':'512x288',durationSec:3,steps:16}));
+      setCount(1);
+    }
+  },[trial, activeTaskId]);
+  const visual = currentTask.outputType === 'image' || currentTask.outputType === 'video';
+  const direct = visual && easySource === 'hf';
+  const currentVerify = direct ? undefined : verifyMap[activeModel.id]?.[activeVariant.id];
+  const workflowSupported = hasBuiltinWorkflow(activeModel.id) || currentTask.id.startsWith("import-");
   const isModelLoaded =
     backendMode === 'mock' ||
     (colab.state === 'connected' &&
       colab.activeModelId === activeModel.id &&
       colab.activeVariantId === activeVariant.id &&
-      pipeline.overallStatus === 'ready');
-  const deployRunning = preparingEnv || pipeline.overallStatus === 'running';
+      (colab.activeSource ?? 'drive') === (direct ? 'hf' : 'drive') &&
+      pipeline.overallStatus !== 'running');
+  const deployRunning = switchingModel || preparingEnv || pipeline.overallStatus === 'running';
   const isVerifyingCurrent =
     verifyingTarget?.modelId === activeModel.id && verifyingTarget?.variantId === activeVariant.id;
   const isDownloadingCurrent = Boolean(
@@ -167,7 +203,7 @@ export const StudioPage: React.FC = () => {
   const isPreparingCurrent =
     backendMode === 'live' &&
     (colab.state === 'connecting' ||
-      preparingEnv ||
+      switchingModel || preparingEnv ||
       isVerifyingCurrent ||
       isDownloadingCurrent ||
       pipeline.overallStatus === 'running');
@@ -193,7 +229,7 @@ export const StudioPage: React.FC = () => {
     if (isVerifyingCurrent) {
       return (
         verifyProgressNote ||
-        `正在校验 ${activeModel.name}（${activeVariant.quantization}）Google Drive 权重…`
+        `正在校验 ${activeModel.name}（${activeVariant.quantization}）${direct ? '实例 SSD' : 'Google Drive'} 权重…`
       );
     }
     if (activeStage) {
@@ -233,6 +269,10 @@ export const StudioPage: React.FC = () => {
   const latestCompleted = jobs.find((j) => j.status === 'completed') ?? null;
   const runningJob = jobs.find((j) => j.status === 'running' || j.status === 'downloading_result') ?? null;
   const stageJob = runningJob ?? latestCompleted;
+  const sourceItem = stageJob && gallery.find(item => item.modelId === stageJob.modelId &&
+    item.variantId === stageJob.variantId && (item.id === stageJob.id || item.localPath === stageJob.localOutputPath));
+  const sourceName = sourceItem?.modelName || models.find(m => m.id === stageJob?.modelId)?.name || stageJob?.modelId;
+  const previous = stageJob && (stageJob.modelId !== activeModel.id || stageJob.variantId !== activeVariant.id);
 
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
@@ -243,10 +283,10 @@ export const StudioPage: React.FC = () => {
   }, [runningJob?.id]);
 
   const primaryInputs = currentTask.inputs.filter(
-    (f) => f.type === 'textarea' || f.type === 'image' || f.type === 'audio'
+    (f) => f.type === 'textarea' || f.type === 'image' || f.type === 'audio' || f.type === 'video'
   );
   const secondaryInputs = currentTask.inputs.filter(
-    (f) => f.type !== 'textarea' && f.type !== 'image' && f.type !== 'audio'
+    (f) => f.key !== 'editMode' && f.type !== 'textarea' && f.type !== 'image' && f.type !== 'audio' && f.type !== 'video'
   );
 
   const handleParamChange = (key: string, val: string | number | boolean) => {
@@ -258,9 +298,34 @@ export const StudioPage: React.FC = () => {
   const [staging,setStaging] = useState(false);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
   const stageKey = React.useRef(0);
+  const [selecting,markSelecting]=useState('');
+  const [ratios, setRatios] = useState<Record<string, number>>({});
+  const ratio = ['refVideo','firstFrame','lastFrame','refImage'].map(k => ratios[k]).find(Boolean);
+  const closestSize = ratio && (Math.abs(Math.log(ratio)) < 0.29 ? '768x768' : ratio > 1 ? '1280x720' : '720x1280');
+  const readRatio = (key: string, kind: string, file: File, seq: number) => {
+    if (activeModel.id !== 'minimax-h3' || !['image','video'].includes(kind)) return;
+    const url = URL.createObjectURL(file);
+    const save = (w:number,h:number) => {
+      if (seq === stageKey.current && w && h) setRatios(prev => ({...prev,[key]:w/h}));
+      URL.revokeObjectURL(url);
+    };
+    if (kind === 'video') {
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      video.onloadedmetadata = () => save(video.videoWidth, video.videoHeight);
+      video.onerror = () => save(0,0);
+      video.src = url;
+    } else {
+      const image = new Image();
+      image.onload = () => save(image.naturalWidth, image.naturalHeight);
+      image.onerror = () => save(0,0);
+      image.src = url;
+    }
+  };
 
   React.useEffect(() => {
     stageKey.current++;
+    setRatios({});
     setStaging(false);
     setStagingError('');
     setDragOverKey(null);
@@ -268,8 +333,9 @@ export const StudioPage: React.FC = () => {
 
   const matchesMediaKind = (file: File, kind: string): boolean => {
     if (kind === 'image') {
-      return file.type.startsWith('image/') || /\.(png|jpe?g|webp|avif|bmp|tiff?)$/i.test(file.name);
+      return /^image\/(png|jpeg|webp)$/i.test(file.type) || /\.(png|jpe?g|webp)$/i.test(file.name);
     }
+    if (kind === 'video') return /\.mp4$/i.test(file.name);
     if (kind === 'audio') {
       return file.type.startsWith('audio/') || /\.(wav|flac|ogg|opus|mp3|m4a|aac)$/i.test(file.name);
     }
@@ -278,6 +344,7 @@ export const StudioPage: React.FC = () => {
 
   const clearMediaSlot = (key: string) => {
     ++stageKey.current;
+    setRatios(prev => ({...prev,[key]:0}));
     setStaging(false);
     setStagingError('');
     clearMediaPreview(key);
@@ -287,18 +354,22 @@ export const StudioPage: React.FC = () => {
   const handleFileSelect = async (key: string, kind:string, list: FileList | null) => {
     const file=list?.[0];
     if (!file) return;
+    markSelecting(key);
+    setStagingError('');
     if (!matchesMediaKind(file, kind)) {
-      setStagingError(kind === 'image' ? '请拖入或选择 PNG / JPG / WEBP / BMP 等图片文件。' : '请拖入或选择 WAV / MP3 / FLAC 等音频文件。');
+      setStagingError(kind === 'video' ? '请选择 MP4 视频。' : kind === 'image' ? '请拖入或选择 PNG / JPG / WebP 图片文件。' : '请拖入或选择 WAV / MP3 / FLAC 等音频文件。');
       return;
     }
     if (backendMode === 'mock') {
       handleParamChange(key, file.name);
+      readRatio(key, kind, file, stageKey.current);
       if (kind === 'image') {
         setMediaPreview(key, URL.createObjectURL(file));
       }
       return;
     }
     const seq=++stageKey.current;
+    setRatios(prev => ({...prev,[key]:0}));
     // Never accidentally submit an earlier selection after staging the replacement fails.
     handleParamChange(key,'');
     clearMediaPreview(key);
@@ -307,9 +378,10 @@ export const StudioPage: React.FC = () => {
       if (!native) throw new Error('浏览器预览请填写运行本地后端的设备上的绝对路径。');
       if (!file.size || file.size > 16 * 1024 * 1024) throw new Error('请选择非空且不超过 16 MiB 的素材。');
       const {invoke}=await import('@tauri-apps/api/core');
-      const path=await invoke<string>('stage_input',await file.arrayBuffer(),{headers:{'x-bc-media-kind':kind}});
+      const path=await invoke<string>('stage_input',new Uint8Array(await file.arrayBuffer()),{headers:{'x-bc-media-kind':kind}});
       if (seq === stageKey.current) {
         handleParamChange(key, path);
+        readRatio(key, kind, file, seq);
         if (kind === 'image') {
           setMediaPreview(key, URL.createObjectURL(file));
         }
@@ -318,11 +390,18 @@ export const StudioPage: React.FC = () => {
     finally {if(seq===stageKey.current) setStaging(false);}
   };
 
-  const missingRequired = primaryInputs.some(
-    (f) => f.required && !String(draftParams[f.key] ?? '').trim()
+  const prompt = [draftParams.prompt, ...parts].filter(Boolean).join('，').trim();
+  const swap = currentTask.id === 'ref2v' && ['face', 'person'].includes(String(draftParams.editMode));
+  const missingRequired = (currentTask.id === 'ref2v' && !!draftParams.keepSourceAudio && !draftParams.refVideo) || (swap && (!draftParams.refImage || !draftParams.refVideo)) || shots.some(v => !v.prompt.trim()) ||
+    (currentTask.id === 'flf2v' && !draftParams.firstFrame && !draftParams.lastFrame) ||
+    (currentTask.id === 'ref2v' && !draftParams.refImage && !draftParams.refAudio && !draftParams.refVideo) ||
+    primaryInputs.some(
+    (f) => f.required && !(f.key === 'prompt' && (prompt || shots.length)) && !String(draftParams[f.key] ?? '').trim()
   );
 
-  const generateBlockReason = !workflowSupported
+  const generateBlockReason = trial && (!['t2v','i2v'].includes(currentTask.id) || shots.length)
+    ? 'T4 实验仅支持单条文生或图生视频'
+    : !workflowSupported
     ? `${activeModel.name} 暂未配备内置推理适配，请切换至 MiniMax H3 / Wan 2.1 / Qwen Image 2.1 / FLUX.1-dev`
     : staging
       ? '正在暂存本机素材，请稍候…'
@@ -338,7 +417,8 @@ export const StudioPage: React.FC = () => {
     if (generateBlockReason) return;
     setSubmitting(true);
     try {
-      await submitJob();
+      await submitJob(shots.length ? 1 : count, 'prompt' in draftParams ? {...draftParams, prompt} : draftParams,
+        shots.length ? shots : undefined);
     } finally {
       setSubmitting(false);
     }
@@ -346,19 +426,10 @@ export const StudioPage: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-5 pb-6">
-      {stagingError && <p role="alert" className="rounded-2xl px-4 py-2 text-[14px]" style={{backgroundColor:'var(--danger-soft)',color:'var(--danger)'}}>{stagingError}</p>}
-      {/* 页面抬头条：Google 风格清晰页标 + 一键换算力卡 + 一键匹配预设 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {!selecting && stagingError && <p role="alert" className="rounded-2xl px-4 py-2 text-[14px]" style={{backgroundColor:'var(--danger-soft)',color:'var(--danger)'}}>{stagingError}</p>}
+      <div className="bc-intro flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center flex-wrap gap-2.5">
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[13px] font-bold"
-              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-on-soft)' }}
-            >
-              <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-              <span>创作台</span>
-            </span>
-
             <h1 className="text-[22px] font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
               {activeModel.name} · {currentTask.label}
             </h1>
@@ -383,12 +454,10 @@ export const StudioPage: React.FC = () => {
               {compat.label}
             </span>
           </div>
-          <p className="text-[14px] mt-1" style={{ color: 'var(--text-secondary)' }}>
-            {currentTask.description ?? activeModel.summary}
-          </p>
+
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+        <div className="bc-tools flex flex-wrap items-center gap-2 w-full lg:w-auto">
           <div
             className="flex lg:hidden items-center gap-1 rounded-full p-1 border overflow-x-auto max-w-full"
             style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-default)' }}
@@ -409,6 +478,20 @@ export const StudioPage: React.FC = () => {
             ))}
           </div>
 
+          {backendMode === 'live' && activeModel.pinnedEnv.engine === 'comfyui' && <>
+            <label className="cursor-pointer rounded-full border px-3 py-2 text-sm hover:bg-[var(--bg-subtle)]">
+              导入 API 工作流
+              <input className="hidden" type="file" accept="application/json,.json" onChange={e => {
+                const file = e.target.files?.[0];
+                if (file) void importWorkflow(file);
+                e.target.value = '';
+              }}/>
+            </label>
+            {activeModel.tasks.some(t => t.variantId) && <select aria-label="已保存的工作流"
+              className="bg-transparent rounded-xl border p-2 text-sm" value={activeTaskId} onChange={e=>setActiveTaskId(e.target.value)}>
+              {activeModel.tasks.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>}
+          </>}
           <button
             type="button"
             onClick={() => openVerifyDrawer(activeModel.id, activeVariant.id)}
@@ -416,7 +499,7 @@ export const StudioPage: React.FC = () => {
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)', color: 'var(--text-primary)' }}
           >
             <ListChecks className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-            <span>查看权重清单</span>
+            <span>查看 Drive 权重清单</span>
           </button>
 
           <button
@@ -507,7 +590,7 @@ export const StudioPage: React.FC = () => {
             />
           </div>
           <div className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-            提示：已改用 Colab 本地高速 SSD（支持 uv 极速安装），通常 1～2 分钟即可完成；权重校验凭证仍保存在 Google Drive，后续重连或换卡无需重复校验。
+            环境安装在当前实例的 SSD。下载、权重校验和引擎启动耗时会随文件大小与网络变化。重试会优先复用已核验环境。
           </div>
         </div>
       ) : backendMode === 'live' && currentVerify && !currentVerify.passed ? (
@@ -548,6 +631,10 @@ export const StudioPage: React.FC = () => {
           style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-border)' }}
         >
           <div className="text-[14px] font-medium" style={{ color: 'var(--accent-on-soft)' }}>
+            {pipeline.overallStatus === 'error' &&
+              <button type="button" className="block text-left font-semibold mb-1 underline" onClick={() => setNavPage('deploy')}>
+                {pipeline.stages.find(s => s.status === 'error')?.label}失败 · 查看上次诊断
+              </button>}
             已连接 {GPU_TIER_SPECS[currentGpu].shortName}，{currentVerify?.passed ? '权重已通过校验，' : ''}点击右侧即可完成环境安装与推理引擎拉起。
           </div>
           <button
@@ -566,17 +653,28 @@ export const StudioPage: React.FC = () => {
         </div>
       ) : null}
 
+      {visual && backendMode === 'live' && <fieldset className="flex flex-wrap gap-2 items-center text-sm rounded-2xl border px-4 py-3"
+        style={{background:'var(--bg-surface)',borderColor:'var(--border-default)'}}
+        disabled={deployRunning || isPreparingCurrent || !!runningJob || !!queue.pending.length}>
+        <strong className="mr-2">权重来源</strong>
+        {(['drive','hf'] as const).map(s=><button type="button" key={s} aria-pressed={s===easySource}
+          className="border rounded-full px-3 py-1.5 disabled:opacity-60"
+          style={s===easySource?{background:'var(--accent)',color:'white'}:{}}
+          onClick={()=>setEasySource(s)}>{s==='drive'?'Google Drive 加载':'Hugging Face 直拉'}</button>)}
+        <span style={{color:'var(--text-secondary)'}}>{direct?'权重仅保留在实例 SSD，释放后需重新下载。':'使用已挂载的云端硬盘。'}成品备份单独设置。</span>
+      </fieldset>}
+
       {/* 舒展双栏主体：取消任何内部小框滚动条，随页面自然流畅展开 */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+      <div className="bc-studio grid grid-cols-1 gap-4 items-start">
         {/* 左栏（占 6 列，宽敞舒展）：Manifest 驱动的参数创作面板 */}
         <section
-          className="xl:col-span-6 rounded-[24px] border p-5 md:p-6 flex flex-col gap-5 shadow-[var(--shadow-xs)]"
+          className="bc-edit rounded-[24px] border p-5 md:p-6 flex flex-col gap-5 shadow-[var(--shadow-xs)]"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5 text-[17px] font-bold" style={{ color: 'var(--text-primary)' }}>
               <SlidersHorizontal className="w-5 h-5" style={{ color: 'var(--accent)' }} />
-              <span>创作提示词与参数设置</span>
+              <span>创作参数</span>
             </div>
             <span
               className="rounded-full px-2.5 py-0.5 text-[13px] font-semibold"
@@ -586,6 +684,28 @@ export const StudioPage: React.FC = () => {
             </span>
           </div>
 
+          {activeModel.id === 'wan-2.1' && colab.gpuTier === 'T4' && (
+            <div className="rounded-xl p-3 text-sm bg-[var(--bg-subtle)]">
+              T4 建议 1.3B · 480p · 3 秒 · 18 步。720p 耗时可能达到数小时。
+              <button className="ml-2 underline" onClick={applyGpuPreset}>应用预设</button>
+            </div>
+          )}
+          {currentTask.id === 'ref2v' && (
+            <div className="space-y-2 rounded-xl p-3 text-sm bg-[var(--bg-subtle)]">
+              <label>参考工作流 <select className="rounded-xl p-2 bg-[var(--bg-surface)]" value={String(draftParams.editMode || 'reference')}
+                onChange={e => handleParamChange('editMode', e.target.value)}>
+                {currentTask.inputs.find(i => i.key === 'editMode')?.options?.map(o =>
+                  <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}
+              </select></label>
+              {swap && <><p>上传已获授权的源视频和目标人物照片，在提示词中描述要替换的人。结果为重新生成，动作和背景可能变化。</p>
+                <p className="break-all text-xs select-text">BetterColab 改编 · MiniMax H3 Ref2VA · LoRA 来源<br/>
+                  {draftParams.editMode === 'face' ? 'https://huggingface.co/UntMods/FaceSwap_MiniMaxH3_REF2VA · Apache 2.0' :
+                    'https://huggingface.co/akatz-ai/MiniMax-H3-Character-Swap-LoRA · v1.5 · MiniMax H3 社区许可'}</p></>}
+            </div>
+          )}
+          {backendMode === 'live' && currentTask.inputs.some(f => f.key === 'prompt') &&
+            <LocalWriter key={activeModel.id + ':' + activeTaskId} prompt={String(draftParams.prompt ?? '')}
+              apply={text => handleParamChange('prompt', text)} />}
           {/* 核心输入：大提示词框 + 首尾帧/参考图上传 */}
           <div className="flex flex-col gap-4">
             {primaryInputs.map((field) => {
@@ -610,6 +730,8 @@ export const StudioPage: React.FC = () => {
                         </button>
                       )}
                     </div>
+                    {field.key === 'prompt' && currentTask.outputType === 'video' && <Director parts={parts} change={setParts}
+                      refs={currentTask.id === 'ref2v'} append={tag => handleParamChange('prompt', (String(value || '') + ' ' + tag).trim())}/>}
                     <textarea
                       rows={5}
                       value={String(value ?? '')}
@@ -636,7 +758,9 @@ export const StudioPage: React.FC = () => {
                     {field.required && <span className="ml-1 text-[var(--danger)]">*</span>}
                   </span>
                   <label
+                    htmlFor={'media-'+field.key}
                     tabIndex={0}
+                    onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&e.target===e.currentTarget){e.preventDefault();document.getElementById('media-'+field.key)?.click()}}}
                     onDragEnter={(e) => {
                       e.preventDefault();
                       setDragOverKey(field.key);
@@ -706,9 +830,9 @@ export const StudioPage: React.FC = () => {
                       onClick={(e) => e.stopPropagation()}
                       className="rounded-xl border p-2 min-w-0 text-[14px]" onChange={e=>handleParamChange(field.key,e.target.value)}
                     /> : <input
-                      disabled={staging} type="file"
-                      accept={field.type === 'image' ? 'image/*' : 'audio/*'}
-                      className="hidden"
+                      id={'media-'+field.key} disabled={staging} type="file"
+                      accept={field.type === 'image' ? 'image/png,image/jpeg,image/webp' : field.type === 'video' ? 'video/mp4' : 'audio/*'}
+                      className="sr-only"
                       onChange={(e) => {
                         void handleFileSelect(field.key, field.type, e.target.files);
                         e.target.value = '';
@@ -738,11 +862,17 @@ export const StudioPage: React.FC = () => {
                       </span>
                     </div>
                   </label>
+                  {selecting===field.key && staging && <p role="status" className="text-sm">正在读取素材…</p>}
+                  {selecting===field.key && stagingError && <p role="alert" className="text-sm text-[var(--danger)]">{stagingError}</p>}
                 </div>
               );
             })}
           </div>
 
+          {activeModel.id === 'minimax-h3' && !!closestSize &&
+            <button className="text-sm self-start underline" onClick={() => handleParamChange('resolution',closestSize)}>
+              匹配素材最近比例 · {closestSize === '768x768' ? '方形' : closestSize === '720x1280' ? '竖屏' : '横屏'}
+            </button>}
           {/* 次要参数：手机端可折叠，桌面端以干净 2 列网格直接平铺（绝不藏进小滚动条！） */}
           {secondaryInputs.length > 0 && (
             <>
@@ -775,7 +905,7 @@ export const StudioPage: React.FC = () => {
                             color: 'var(--text-primary)'
                           }}
                         >
-                          {field.options?.map((opt) => (
+                          {field.options?.filter(opt=>!trial || field.key!=='resolution'||['512x288','288x512'].includes(String(opt.value))).map((opt) => (
                             <option key={String(opt.value)} value={String(opt.value)}>
                               {opt.label}
                             </option>
@@ -804,7 +934,7 @@ export const StudioPage: React.FC = () => {
                         <input
                           type="range"
                           min={field.min ?? 1}
-                          max={field.max ?? 100}
+                          max={trial && field.key==='durationSec'?3:trial && field.key==='steps'?18:field.max ?? 100}
                           step={field.step ?? 1}
                           value={numVal}
                           onChange={(e) => handleParamChange(field.key, Number(e.target.value))}
@@ -872,11 +1002,18 @@ export const StudioPage: React.FC = () => {
               style={{ backgroundColor: 'var(--bg-subtle)' }}
             >
               <div className="min-w-0">
-                <div className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                  成品自动保存到本地：<span className={privacyBlur ? 'privacy-blur' : ''}>{config.localOutputDir}</span>
+                <div className="font-semibold break-all select-text" style={{ color: 'var(--text-primary)' }}>
+                  本地保存位置 · <span className={privacyBlur ? 'privacy-blur' : ''}>{effectiveOutput || config.localOutputDir}</span>
                 </div>
                 <div style={{ color: 'var(--text-muted)' }}>
-                  生成结束立刻回传到本地设备，实例断开绝不丢失
+                  {native && <div className="flex flex-wrap gap-4 my-2 text-[var(--accent)]">
+                    <button onClick={()=>void folder('choose','')}>更改目录</button>
+                    <button onClick={()=>void folder('open',effectiveOutput||config.localOutputDir)}>打开目录</button>
+                    <button onClick={()=>void folder('copy',effectiveOutput||config.localOutputDir)}>复制路径</button>
+                  </div>}
+                  {folderNotice && <p role="status" className="break-all">{folderNotice}</p>}
+                  {folderDetails}
+                  {config.backupToDrive ? 'Drive · 我的云端硬盘 / BetterColab / outputs / '+activeModel.id : '仅回传本地，下载完成前请保留实例'}
                 </div>
               </div>
               <label className="inline-flex items-center gap-2 shrink-0 cursor-pointer font-semibold">
@@ -886,10 +1023,13 @@ export const StudioPage: React.FC = () => {
                   onChange={(e) => updateConfig({ backupToDrive: e.target.checked })}
                   className="w-4 h-4 accent-[var(--accent)]"
                 />
-                <span>同时存一份到云端 Drive</span>
+                <span>优先保存至 Drive</span>
               </label>
             </div>
 
+            {backendMode === 'live' && activeModel.id === 'minimax-h3' && ['t2v','i2v'].includes(currentTask.id) &&
+              <Storyboard shots={shots} change={setShots}/>}
+            {backendMode === 'live' && !trial && <BatchSettings count={shots.length ? 1 : count} setCount={setCount} duration={shots.reduce((n,s)=>n+s.durationSec,0)}/>}
             {generateBlockReason && (
               <div
                 className="rounded-2xl px-3.5 py-2 text-[13px] font-medium"
@@ -925,7 +1065,7 @@ export const StudioPage: React.FC = () => {
         </section>
 
         {/* 右栏（占 6 列，宽屏吸顶跟随）：电影感大画幅预览舞台 + 实时队列 */}
-        <section className="xl:col-span-6 flex flex-col gap-4 xl:sticky xl:top-0">
+        <section className="bc-preview flex flex-col gap-4">
           <div
             className="rounded-[24px] border p-5 flex flex-col gap-3.5 min-h-[460px] shadow-[var(--shadow-xs)]"
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
@@ -933,7 +1073,7 @@ export const StudioPage: React.FC = () => {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-[17px] font-bold" style={{ color: 'var(--text-primary)' }}>
                 <Sparkles className="w-5 h-5" style={{ color: 'var(--accent)' }} />
-                <span>实时渲染预览舞台</span>
+                <span>生成预览</span>
               </div>
 
               <button
@@ -947,13 +1087,13 @@ export const StudioPage: React.FC = () => {
                 }}
               >
                 {darkStage ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                <span>{darkStage ? '浅色画框' : '影院暗幕'}</span>
+                <span>{darkStage ? '浅色背景' : '深色背景'}</span>
               </button>
             </div>
 
             {/* 舞台画布 */}
             <div
-              className="flex-1 min-h-[360px] rounded-2xl border flex flex-col items-center justify-center p-6 relative overflow-hidden transition-colors"
+              className={(!stageJob?"bc-empty ":"")+"flex-1 min-h-[360px] rounded-2xl border flex flex-col items-center justify-center p-6 relative overflow-hidden transition-colors"}
               style={{
                 backgroundColor: darkStage ? 'var(--stage-dark)' : 'var(--stage-light)',
                 borderColor: darkStage ? 'var(--stage-dark-border)' : 'var(--border-default)'
@@ -961,15 +1101,24 @@ export const StudioPage: React.FC = () => {
             >
               {!stageJob ? (
                 <div className="text-center max-w-[440px] flex flex-col items-center gap-3">
-                  <div
-                    className="w-14 h-14 rounded-full flex items-center justify-center"
-                    style={{
-                      backgroundColor: darkStage ? 'rgba(255,255,255,0.08)' : 'var(--bg-surface)',
-                      color: 'var(--accent)'
-                    }}
-                  >
-                    <Sparkles className="w-7 h-7" />
-                  </div>
+                  <svg className="bc-art" aria-hidden="true" viewBox="0 0 220 135" width="192" height="118">
+                    <defs>
+                      <linearGradient id="front" x1="0" y1="0" x2="1" y2="1">
+                        <stop stopColor="#72edff"/><stop offset=".43" stopColor="#6678fd"/><stop offset="1" stopColor="#be87fc"/>
+                      </linearGradient>
+                      <linearGradient id="back" x2=".3" y2="1"><stop stopColor="#99bdff" stopOpacity=".36"/><stop offset="1" stopColor="#6354dd" stopOpacity=".06"/></linearGradient>
+                    </defs>
+                    <g fill="url(#back)" stroke="#97aaff" strokeOpacity=".48">
+                      <rect x="47" y="28" width="121" height="79" rx="12" transform="rotate(-17 107 67)"/>
+                      <rect x="52" y="28" width="121" height="79" rx="12" transform="rotate(12 112 68)"/>
+                    </g>
+                    <rect x="54" y="38" width="117" height="78" rx="11" fill="#161a2e" stroke="url(#front)" strokeWidth="1.5"/>
+                    <path d="M55 94Q83 56 108 84T170 72V105Q170 115 159 115H66Q55 115 55 105Z" fill="url(#front)" opacity=".54"/>
+                    <path d="M55 102C92 117 120 54 170 90V105Q170 115 159 115H66Q55 115 55 105Z" fill="url(#front)"/>
+                    <circle cx="84" cy="60" r="7" fill="#a4d6ff"/>
+                    <path d="M169 10Q170 28 187 29Q170 30 169 48Q168 30 151 29Q168 28 169 10" fill="#bce6ff"/>
+                    <path d="M36 73Q37 83 47 84Q37 85 36 95Q35 85 25 84Q35 83 36 73" fill="#958bff"/>
+                  </svg>
                   <div
                     className="text-[18px] font-bold"
                     style={{ color: darkStage ? '#F8FAFC' : 'var(--text-primary)' }}
@@ -978,22 +1127,14 @@ export const StudioPage: React.FC = () => {
                       ? '创作台已就绪'
                       : isPreparingCurrent
                         ? '正在准备云端环境…'
-                        : '等待一键准备环境'}
+                        : '等待连接云端'}
                   </div>
                   <p
                     className="text-[14px] leading-relaxed"
                     style={{ color: darkStage ? '#9AA0A6' : 'var(--text-secondary)' }}
                   >
-                    {backendMode === 'mock' || isModelLoaded ? (
-                      <>
-                        左侧已载入 <strong>{activeModel.name}</strong> 的「{currentTask.label}」面板。点击「开始生成」后，将在{' '}
-                        {GPU_TIER_SPECS[currentGpu].shortName} 上执行并自动回传到本地目录。
-                      </>
-                    ) : (
-                      <>
-                        已选定 <strong>{activeModel.name}</strong>（{activeVariant.quantization}）。先写好左侧提示词与素材，点击左下角<strong>「一键连卡并配齐环境」</strong>即可自动连卡并部署。
-                      </>
-                    )}
+                    {backendMode === 'mock' || isModelLoaded ? '填写提示词后开始生成，成品将在这里显示。' :
+                      isPreparingCurrent ? '部署完成后即可生成。' : '可先填写提示词，再点击「一键连卡并配齐环境」。'}
                   </p>
                 </div>
               ) : stageJob.status === 'running' || stageJob.status === 'downloading_result' ? (
@@ -1002,7 +1143,7 @@ export const StudioPage: React.FC = () => {
                     className="text-[18px] font-bold"
                     style={{ color: darkStage ? '#F8FAFC' : 'var(--text-primary)' }}
                   >
-                    正在云端生成 · {Math.round(stageJob.progress)}%
+                    {sourceName} · {stageJob.status==='downloading_result'?'已生成 · 回传中':'正在云端生成'} · {Math.round(stageJob.progress)}%
                   </div>
                   <div className="w-full h-3 rounded-full overflow-hidden bg-slate-700/40">
                     <div
@@ -1014,8 +1155,8 @@ export const StudioPage: React.FC = () => {
                     className="text-[14px] font-medium"
                     style={{ color: darkStage ? '#CBD5E1' : 'var(--text-secondary)' }}
                   >
-                    {stageJob.stepLabel} · 已耗时 {formatElapsedSeconds(stageJob.createdAt, nowMs)}
-                    {stageJob.etaSeconds ? ` · 预计剩余 ${stageJob.etaSeconds} 秒` : ''}
+                    {stageJob.stepLabel} · 已耗时 {formatElapsedSeconds(stageJob.startedAt ?? stageJob.createdAt, nowMs)}
+                    {stageJob.etaSeconds ? ` · 采样约剩 ${Math.ceil(stageJob.etaSeconds / 60)} 分钟` : ''}
                   </div>
                   {stageJob.progress < 18 && (
                     <div
@@ -1025,11 +1166,12 @@ export const StudioPage: React.FC = () => {
                         color: darkStage ? '#CBD5E1' : 'var(--accent-on-soft)'
                       }}
                     >
-                      首次出片需从 Drive 加载大模型进内存（约 2～4 分钟），期间显存会逐步爬升，属正常预热过程，同会话后续生成将大幅提速。
+                      首次出片需从{direct?'实例 SSD':' Drive '}加载大模型进内存（约 2～4 分钟），期间显存会逐步爬升，属正常预热过程，同会话后续生成将大幅提速。
                     </div>
                   )}
                   <button
                     type="button"
+                    disabled={stageJob.status!=='running' || !!queue.recovery}
                     onClick={() => cancelJob(stageJob.id)}
                     className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-white/20 px-4 py-2 text-[13px] font-semibold text-rose-400 hover:bg-rose-500/10"
                   >
@@ -1047,7 +1189,7 @@ export const StudioPage: React.FC = () => {
                   >
                     <div className="flex items-center justify-between">
                       <span className="rounded-full bg-white/15 backdrop-blur px-3 py-1 text-[13px] font-semibold">
-                        {activeModel.name} · {stageJob.outputType.toUpperCase()} 成品预览
+                        {previous && '上一作品 · '}{sourceName} · {stageJob.variantId} · {stageJob.outputType.toUpperCase()} 成品预览
                       </span>
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/25 px-3 py-1 text-[13px] font-semibold text-emerald-200">
                         <CheckCircle2 className="w-4 h-4" />
@@ -1056,7 +1198,7 @@ export const StudioPage: React.FC = () => {
                     </div>
 
                     <StageMediaPreview
-                      localPath={stageJob.localOutputPath}
+                      key={stageJob.id} localPath={stageJob.localOutputPath}
                       outputType={stageJob.outputType}
                       privacyBlur={privacyBlur}
                     />
@@ -1064,6 +1206,10 @@ export const StudioPage: React.FC = () => {
                     <div className="py-1">
                       <div className="text-[17px] font-bold mb-1">
                         任务 {stageJob.id} 渲染完成
+                      </div>
+                      <div className="text-xs text-slate-300 mb-1">
+                        {stageJob.taskId} · 种子 {stageJob.params.seed ?? '未记录'}
+                        {stageJob.elapsedSeconds ? ' · 实耗 ' + Math.ceil(stageJob.elapsedSeconds / 60) + ' 分钟' : ''}
                       </div>
                       <div className="text-[13px] text-slate-200 line-clamp-2 max-w-[560px]">
                         提示词：{String(stageJob.params.prompt ?? stageJob.params.text ?? '')}
@@ -1073,66 +1219,34 @@ export const StudioPage: React.FC = () => {
                     <div className="text-[13px] font-mono text-slate-200/90 flex flex-wrap items-center justify-between gap-2 bg-black/25 rounded-xl px-3.5 py-2.5">
                       <span className="truncate">{stageJob.localOutputPath}</span>
                       {stageJob.driveBackupPath && (
-                        <span className="text-emerald-300 shrink-0">Drive 已同步备份</span>
+                        <span className="text-emerald-300 shrink-0" title={stageJob.driveBackupPath}>Drive 已校验</span>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
                       type="button"
-                      onClick={() =>
-                        openFolderViaTauriOrNotify(config.localOutputDir, () =>
-                          appendLog('INFO', 'gallery_manager', `本地保存路径：${config.localOutputDir}`)
-                        )
-                      }
+                      onClick={()=>void folder('open',stageJob?.localOutputPath?.replace(/[\\/][^\\/]+$/, '') || effectiveOutput || config.localOutputDir)}
                       className="inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-[14px] font-semibold text-white"
                       style={{ backgroundColor: 'var(--accent)' }}
                     >
                       <FolderOpen className="w-4 h-4" />
                       <span>打开本地成品目录</span>
                     </button>
+                    <button className="text-sm underline" onClick={()=>void folder('copy',stageJob?.localOutputPath?.replace(/[\\/][^\\/]+$/, '') || effectiveOutput || config.localOutputDir)}>复制目录</button>
+                    {folderNotice && <p role="status" className="text-sm break-all">{folderNotice}</p>}
+                    {folderDetails}
                   </div>
                 </div>
               )}
             </div>
           </div>
 
-          {/* 队列状态条 */}
-          <div
-            className="rounded-3xl border px-4 py-3.5 flex items-center justify-between gap-4 shadow-[var(--shadow-xs)]"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-          >
-            <div className="text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-              近期任务队列（共 {jobs.length} 项）
-            </div>
-            <div className="flex items-center gap-2 overflow-x-auto">
-              {jobs.length === 0 ? (
-                <span className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
-                  暂无排队任务，点「开始生成」即可测试完整回传流程
-                </span>
-              ) : (
-                jobs.slice(0, 4).map((j) => (
-                  <span
-                    key={j.id}
-                    className="rounded-full border px-3 py-1 text-[13px] font-medium tabular-nums shrink-0"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--border-default)',
-                      color:
-                        j.status === 'completed'
-                          ? 'var(--ok)'
-                          : j.status === 'cancelled'
-                            ? 'var(--text-muted)'
-                            : 'var(--accent)'
-                    }}
-                  >
-                    {j.id} · {j.progress}%
-                  </span>
-                ))
-              )}
-            </div>
-          </div>
+          {backendMode === 'live' && <>
+            <QueuePanel/>
+            <BatchGrid render={i => <StageMediaPreview localPath={i.localPath} outputType={i.outputType} privacyBlur={privacyBlur}/>}/>
+          </>}
         </section>
       </div>
     </div>

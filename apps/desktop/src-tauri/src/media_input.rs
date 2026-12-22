@@ -16,6 +16,7 @@ fn signature(bytes: &[u8], kind: &str) -> Option<&'static str> {
         "image" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Some(".png"),
         "image" if bytes.starts_with(&[0xff,0xd8,0xff]) => Some(".jpg"),
         "image" if bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" => Some(".webp"),
+        "video" if &bytes[4..8] == b"ftyp" => Some(".mp4"),
         "audio" if bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WAVE" => Some(".wav"),
         "audio" if bytes.starts_with(b"fLaC") => Some(".flac"),
         "audio" if bytes.starts_with(b"OggS") => Some(".ogg"),
@@ -37,12 +38,21 @@ fn plain_dir(path: &Path) -> Result<(), String> {
 pub fn stage_input(app: AppHandle, state: State<'_,StagedInputs>, request: Request<'_>) -> Result<String,String> {
     let InvokeBody::Raw(bytes) = request.body() else { return Err("素材必须是所选择文件的字节。".into()); };
     let kind=request.headers().get("x-bc-media-kind").and_then(|v| v.to_str().ok()).unwrap_or("");
-    let suffix=signature(bytes,kind).ok_or("图片支持 PNG、JPEG、WebP，音频支持 WAV、FLAC、OGG、MP3；每份最大 16 MiB。")?;
+    let suffix=signature(bytes,kind).ok_or("图片支持 PNG、JPEG、WebP，音频支持 WAV、FLAC、OGG、MP3；视频支持 MP4；每份最大 16 MiB。")?;
     let mut owned=state.0.lock().map_err(|_|"暂存目录繁忙。")?;
     let base=app.path().app_cache_dir().map_err(|_|"无法定位应用缓存目录。")?;
-    plain_dir(&base)?;
-    let dir=base.join("selected-inputs-v1");
-    plain_dir(&dir)?;
+    // Use the same writable location as WebView2 when the normal app cache is blocked.
+    let mut candidates=vec![base];
+    #[cfg(windows)]
+    candidates.push(crate::window_paths::child_temp().cloned().unwrap_or_else(std::env::temp_dir).join("BetterColab"));
+    let dir=candidates.into_iter().find_map(|base| {
+        plain_dir(&base).ok()?;
+        let dir=base.join("selected-inputs-v1");
+        plain_dir(&dir).ok()?;
+        let probe=Builder::new().prefix(".test-").tempfile_in(&dir).ok()?;
+        probe.close().ok()?;
+        Some(dir)
+    }).ok_or("素材缓存目录不可写，请检查系统临时目录权限。")?;
     let mut count=0usize;
     let mut used=bytes.len() as u64;
     for entry in dir.read_dir().map_err(|_|"无法读取素材暂存目录。")? {
@@ -62,4 +72,19 @@ pub fn clear_staged_inputs(state: State<'_,StagedInputs>) -> Result<(),String> {
     // Only handles for copies this process created. No recursive deletion, cleanup by
     // extension, or scan of an output folder. Unknown/stale files are left untouched.
     state.0.lock().map_err(|_|"暂存目录繁忙。")?.clear(); Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn signatures_respect_declared_kind_and_limit() {
+        let bytes=b"\x89PNG\r\n\x1a\n12345";
+        assert_eq!(signature(bytes,"image"),Some(".png"));
+        assert_eq!(signature(bytes,"audio"),None);
+        assert_eq!(signature(b"not an image","image"),None);
+        let mut big=vec![0;MAX+1];
+        big[..bytes.len()].copy_from_slice(bytes);
+        assert_eq!(signature(&big,"image"),None);
+    }
 }

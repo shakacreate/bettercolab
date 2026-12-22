@@ -1,9 +1,11 @@
+import { MessageSquare as LanguageIcon } from 'lucide-react';
+import { LanguageChoices } from '../CloudWriter';
 import React, { useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
   Film,
-  HelpCircle,
+  HelpCircle, Sun,
   Image as ImageIcon,
   Settings,
   ShieldAlert,
@@ -36,6 +38,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ onOpenCompute }) => 
     setOnboardingOpen,
     setSettingsOpen
   } = useApp();
+  const {language,cloudBusy} = useApp();
 
   const [modelSheetOpen, setModelSheetOpen] = useState(false);
 
@@ -73,7 +76,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ onOpenCompute }) => 
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
-            disabled={switchingModel}
+            disabled={switchingModel || cloudBusy}
             onClick={() => setModelSheetOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-semibold min-h-[40px] min-w-0"
             style={{
@@ -82,18 +85,20 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ onOpenCompute }) => 
               color: 'var(--accent)'
             }}
           >
-            <ModalityIcon modality={activeModel.modality} />
+            {language ? <LanguageIcon className="w-4 h-4"/> : <ModalityIcon modality={activeModel.modality} />}
             <span className="truncate max-w-[96px]">
-              {switchingModel ? '切换中...' : activeModel.name}
+              {switchingModel ? '切换中...' : language || activeModel.name}
             </span>
             <ChevronDown className="w-3.5 h-3.5 shrink-0" />
           </button>
 
+          <button type="button" className="rounded-lg w-8 h-9 grid place-items-center shrink-0" aria-label="切换主题"
+            onClick={()=>window.dispatchEvent(new Event('bc-theme'))}><Sun size={17}/></button>
           <button
             type="button"
-            aria-label="新手引导"
+            aria-label="新手引导" 
             onClick={() => setOnboardingOpen(true)}
-            className="w-10 h-10 rounded-full border flex items-center justify-center shrink-0"
+            className="w-8 h-9 rounded-full flex items-center justify-center shrink-0"
             style={{ borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
           >
             <HelpCircle className="w-4 h-4" />
@@ -103,7 +108,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ onOpenCompute }) => 
             type="button"
             aria-label="全局设置"
             onClick={() => setSettingsOpen(true)}
-            className="w-10 h-10 rounded-full border flex items-center justify-center shrink-0"
+            className="w-8 h-9 rounded-full flex items-center justify-center shrink-0"
             style={{ borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
           >
             <Settings className="w-4 h-4" />
@@ -128,7 +133,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ onOpenCompute }) => 
                   一键切换创作模型
                 </div>
                 <div className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
-                  自动卸载旧显存，未校验权重将直接拦截
+                  目标权重通过核验后才卸载旧模型
                 </div>
               </div>
               <button
@@ -142,11 +147,12 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ onOpenCompute }) => 
             </div>
 
             <div className="flex flex-col gap-2">
+              <LanguageChoices close={()=>setModelSheetOpen(false)} />
               {models.map((m) =>
                 m.variants.map((v) => {
                   const report = verifyMap[m.id]?.[v.id];
                   const compat = getCompatibility(v.minVramGb, currentGpu);
-                  const isCurrent = m.id === activeModel.id && v.id === activeVariant.id;
+                  const isCurrent = !language && m.id === activeModel.id && v.id === activeVariant.id;
                   return (
                     <button
                       key={`${m.id}-${v.id}`}
@@ -183,7 +189,11 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ onOpenCompute }) => 
                         </div>
                       </div>
 
-                      {report?.passed ? (
+                      {!report ? (
+                          <span className="shrink-0 text-[13px] text-slate-500" title="仅在 Drive 挂载后核验权重，未检查不代表文件丢失">
+                            {colab.state === 'connected' ? '待校验' : '待挂载核验'}
+                          </span>
+                        ) : report.passed ? (
                         <span
                           className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-semibold shrink-0"
                           style={{ backgroundColor: 'var(--ok-soft)', color: 'var(--ok)' }}
@@ -198,7 +208,7 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({ onOpenCompute }) => 
                         >
                           <ShieldAlert className="w-3.5 h-3.5" />
                           <span>
-                            {report?.verifiedCount ?? 0}/{report?.totalCount ?? v.files.length}
+                            {report.totalCount - report.verifiedCount}/{report.totalCount} 未通过
                           </span>
                         </span>
                       )}

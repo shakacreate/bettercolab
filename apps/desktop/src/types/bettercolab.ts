@@ -47,7 +47,7 @@ export interface TaskInputOption {
 export interface TaskInputSchema {
   key: string;
   label: string;
-  type: 'textarea' | 'text' | 'image' | 'audio' | 'select' | 'slider' | 'number' | 'switch';
+  type: 'textarea' | 'text' | 'image' | 'audio' | 'video' | 'select' | 'slider' | 'number' | 'switch';
   required?: boolean;
   placeholder?: string;
   helpText?: string;
@@ -59,6 +59,7 @@ export interface TaskInputSchema {
 }
 
 export interface ModelTask {
+  variantId?: string;
   id: string;
   label: string;
   description?: string;
@@ -143,6 +144,8 @@ export interface AuthStatus {
 export interface AppConfig {
   networkProxyUrl?: string;
   driveModelsRoot: string;
+  cacheWeightsOnSsd?: boolean;
+  experimentalT4H3?: boolean;
   localOutputDir: string;
   backupToDrive: boolean;
   defaultModelId: string;
@@ -159,6 +162,7 @@ export interface ColabStatus {
   gpuName?: string;
   vramTotalGb: number;
   vramUsedGb: number;
+  gpuUtilization?: number;
   ramTotalGb: number;
   ramUsedGb: number;
   driveTotalGb: number;
@@ -168,6 +172,7 @@ export interface ColabStatus {
   idleRemainingSeconds: number;
   activeModelId?: string;
   activeVariantId?: string;
+  activeSource?: 'drive'|'hf';
   tunnelPort?: number;
 }
 
@@ -200,13 +205,34 @@ export interface DownloadProgressState {
   etaSeconds: number;
 }
 
+export interface Shot { prompt: string; sound: string; camera: string; durationSec: number }
+
+export interface QueueSettings {
+  pending: string[];
+  paused: boolean;
+  pauseOnError: boolean;
+  autoDisconnect: boolean;
+  releasing: boolean;
+  recovery?: string;
+}
+
 export interface GenerationJob {
+  startedAt?: string;
+  elapsedSeconds?: number;
+  gpuTier?: string;
+  batchId?: string;
+  segment?: number;
+  segmentCount?: number;
   id: string;
   modelId: string;
   variantId: string;
   taskId: string;
   outputType: OutputType;
-  status: 'queued' | 'running' | 'downloading_result' | 'completed' | 'failed' | 'cancelled';
+  status: 'queued' | 'running' | 'downloading_result' | 'completed' | 'failed' | 'cancelled' | 'unconfirmed';
+  remoteId?: string;
+  cloudState?: 'off'|'waiting'|'saved'|'failed'|'unknown';
+  outputSha256?: string;
+  outputBytes?: number;
   progress: number;
   stepLabel?: string;
   etaSeconds?: number;
@@ -218,6 +244,10 @@ export interface GenerationJob {
 }
 
 export interface GalleryItem {
+  batchId?: string;
+  segment?: number;
+  segmentCount?: number;
+  favorite?: boolean;
   id: string;
   modelId: string;
   modelName: string;
@@ -250,6 +280,7 @@ export interface WsEventEnvelope {
     | 'verify.result'
     | 'model.uninstalled'
     | 'model.switched'
+    | 'queue.updated'
     | 'job.progress'
     | 'job.completed'
     | 'job.failed'

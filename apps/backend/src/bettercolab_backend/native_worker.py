@@ -48,21 +48,32 @@ elif Path('bettercolab_adapter.py').is_file():
     from bettercolab_adapter import load_model, generate
     model = load_model(weights)
 elif model_id == 'cosyvoice-2':
-    import torchaudio
+    import base64, tempfile
+    import soundfile as sf
+    for name in ("Matcha-TTS", "whisper"):
+        sys.path.insert(0, str(Path.cwd() / "custom_nodes" / name))
     from cosyvoice.cli.cosyvoice import AutoModel
-    if not (weights / 'cosyvoice2.yaml').is_file():
-        raise RuntimeError('missing declared cosyvoice2.yaml')
-    model = AutoModel(model_dir=str(weights))
+    model = AutoModel(model_dir=str(weights), fp16=True)
     def generate(model, task, p, directory, stop):
-        if task != 'tts' or p['voiceStyle'] not in model.list_available_spks():
-            raise ValueError('requested speaker is absent from the pinned SFT model')
+        if task != "tts":
+            raise ValueError("unsupported speech task")
+        # Official CosyVoice2 zero-shot example, pinned with the engine.
+        ref = Path("asset/zero_shot_prompt.wav")
+        transcript = "希望你以后能够做的比我还好呦。"
         chunks = []
-        for item in model.inference_sft(p['text'], p['voiceStyle'], speed=p.get('speed',1.0)):
-            if stop.is_set():
-                raise InterruptedError
-            chunks.append(item['tts_speech'].detach().cpu())
-        file = directory / (uuid.uuid4().hex + '.wav')
-        torchaudio.save(str(file), torch.cat(chunks, dim=-1), model.sample_rate)
+        with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
+            if p.get("referenceWav"):
+                ref = Path(temp) / "reference.wav"
+                ref.write_bytes(base64.b64decode(p["referenceWav"], validate=True))
+                transcript = p["referenceText"]
+            for item in model.inference_zero_shot(p["text"], transcript, str(ref), stream=False, speed=p.get("speed", 1.0)):
+                if stop.is_set():
+                    raise InterruptedError
+                chunks.append(item["tts_speech"].detach().float().cpu())
+        if not chunks:
+            raise RuntimeError("empty audio")
+        file = directory / (uuid.uuid4().hex + ".wav")
+        sf.write(str(file), torch.cat(chunks, dim=-1).reshape(-1).numpy(), model.sample_rate, subtype="PCM_16")
         return file
 else:
     raise RuntimeError('no native worker binding for this repository')
@@ -104,6 +115,14 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == '/system_stats':
             free, total = torch.cuda.mem_get_info()
             return self.respond({'devices':[{'vram_total':total, 'vram_free':free, 'type':'cuda'}]})
+        if url.path == '/queue':
+            with guard:
+                entries = [[0, k, {}, {'client_id': k}] for k in running]
+            return self.respond({'queue_running':entries, 'queue_pending':[]})
+        if url.path == '/history':
+            with guard:
+                latest = {k:{'prompt':[0,k,{}, {'client_id':k}]} for k in list(history)[-8:]}
+            return self.respond(latest)
         if url.path.startswith('/history/'):
             key = url.path.split('/')[-1]
             return self.respond({key:history[key]} if key in history else {})
@@ -137,7 +156,7 @@ class Handler(BaseHTTPRequestHandler):
                 torch.cuda.empty_cache()
                 return self.respond({})
             if self.path == '/prompt' and model is not None:
-                key = uuid.uuid4().hex
+                key = data.get('prompt_id') or uuid.uuid4().hex
                 stop = running[key] = threading.Event()
                 threading.Thread(target=infer,args=(key,data,stop),daemon=True).start()
                 return self.respond({'prompt_id':key})

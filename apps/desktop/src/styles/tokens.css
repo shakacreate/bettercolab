@@ -1,86 +1,25 @@
-/* BetterColab 设计令牌：Google Material Design 3 / Google AI Studio 清爽浅色风（预留 V2 深色主题） */
+/* Neutral desktop palette. All shell surfaces inherit the selected theme. */
 :root {
-  color-scheme: light;
-
-  /* Google Workspace / Gemini 标志性柔和冰蓝灰表面与纯白卡片 */
-  --bg-canvas: #f0f4f9;
-  --bg-surface: #ffffff;
-  --bg-subtle: #e9eef6;
-  --bg-muted-hover: #dde3ea;
-
-  --border-default: #dadce0;
-  --border-strong: #c4c7c5;
-
-  --text-primary: #1f1f1f;
-  --text-secondary: #444746;
-  --text-muted: #5f6368;
-
-  /* Google 主蓝 & M3 选中药丸底色 */
-  --accent: #0b57d0;
-  --accent-hover: #0842a0;
-  --accent-soft: #d3e3fd;
-  --accent-on-soft: #041e49;
-  --accent-border: #a8c7fa;
-
-  /* Google 语义四色 */
-  --ok: #188038;
-  --ok-soft: #e6f4ea;
-  --ok-border: #a8dab5;
-
-  --warn: #e37400;
-  --warn-soft: #fef7e0;
-  --warn-border: #fde293;
-
-  --danger: #d93025;
-  --danger-soft: #fce8e6;
-  --danger-border: #f6aea9;
-
-  /* 预览舞台支持深色影院底与浅色画框切换 */
-  --stage-dark: #131314;
-  --stage-dark-border: #282a2c;
-  --stage-light: #e9eef6;
-
-  /* Google Elevation 柔和投影 */
-  --shadow-xs: 0 1px 2px rgba(60, 64, 67, 0.08), 0 1px 3px rgba(60, 64, 67, 0.04);
-  --shadow-sm: 0 2px 6px rgba(60, 64, 67, 0.10), 0 1px 2px rgba(60, 64, 67, 0.06);
-  --shadow-md: 0 8px 24px rgba(60, 64, 67, 0.14), 0 2px 6px rgba(60, 64, 67, 0.08);
+  color-scheme:light;
+  --bg-canvas:#f7f8fa; --bg-surface:#fff; --bg-subtle:#f1f3f7; --bg-muted-hover:#e9ebf1;
+  --rail:#fdfdfe; --field:#fafbfc; --border-default:#dedfe6; --border-strong:#c7cad4;
+  --text-primary:#16171b; --text-secondary:#424755; --text-muted:#656b7b;
+  --accent:#5059dd; --accent-hover:#4049d4; --accent-soft:#e9ebff; --accent-on-soft:#343fc6; --accent-border:#bec4ff;
+  --ok:#087453; --ok-soft:#ddf7ee; --ok-border:#a4dfcd;
+  --warn:#995600; --warn-soft:#fff2d9; --warn-border:#f1cf93;
+  --danger:#be3046; --danger-soft:#fff0f1; --danger-border:#f2b8bc;
+  --stage-dark:#101116; --stage-dark-border:#292b34; --stage-light:#e8eaf0;
+  --shadow-xs:none; --shadow-sm:0 2px 4px #12152109; --shadow-md:0 12px 38px #171e3720;
 }
-
-/* V2 开源主题扩展预留：后续可通过设置切换 data-theme="dark" 或跟随系统 */
-[data-theme='dark'] {
-  color-scheme: dark;
-
-  --bg-canvas: #131314;
-  --bg-surface: #1e1f20;
-  --bg-subtle: #282a2c;
-  --bg-muted-hover: #333537;
-
-  --border-default: #333537;
-  --border-strong: #444746;
-
-  --text-primary: #e3e3e3;
-  --text-secondary: #c4c7c5;
-  --text-muted: #8e918f;
-
-  --accent: #a8c7fa;
-  --accent-hover: #d3e3fd;
-  --accent-soft: #004a77;
-  --accent-on-soft: #c2e7ff;
-  --accent-border: #0842a0;
-
-  --ok: #81c995;
-  --ok-soft: rgba(129, 201, 149, 0.16);
-  --ok-border: rgba(129, 201, 149, 0.36);
-
-  --warn: #fdd663;
-  --warn-soft: rgba(253, 214, 99, 0.16);
-  --warn-border: rgba(253, 214, 99, 0.36);
-
-  --danger: #f28b82;
-  --danger-soft: rgba(242, 139, 130, 0.16);
-  --danger-border: rgba(242, 139, 130, 0.36);
-
-  --stage-dark: #0e0e0f;
-  --stage-dark-border: #282a2c;
-  --stage-light: #282a2c;
+:root[data-theme="dark"] {
+  color-scheme:dark;
+  --bg-canvas:#0b0c0f; --bg-surface:#131418; --bg-subtle:#1e2026; --bg-muted-hover:#272932;
+  --rail:#101115; --field:#101115; --border-default:#292b33; --border-strong:#3b3e49;
+  --text-primary:#f3f4f7; --text-secondary:#c5c8d3; --text-muted:#989eae;
+  --accent:#6975f5; --accent-hover:#8390ff; --accent-soft:#222642; --accent-on-soft:#bac4ff; --accent-border:#424d88;
+  --ok:#62d3a8; --ok-soft:#133029; --ok-border:#255045;
+  --warn:#ebbc7c; --warn-soft:#362b1d; --warn-border:#5c4830;
+  --danger:#ff8f99; --danger-soft:#371f27; --danger-border:#633441;
+  --stage-dark:#0b0c11; --stage-dark-border:#262831; --stage-light:#343642;
+  --shadow-md:0 20px 48px #0007;
 }

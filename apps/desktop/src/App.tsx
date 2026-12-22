@@ -14,12 +14,27 @@ import { ManifestVerifyDrawer } from './components/warehouse/ManifestVerifyDrawe
 import { DeployLogsPage } from './pages/DeployLogsPage';
 import { GalleryPage } from './pages/GalleryPage';
 import { ModelWarehousePage } from './pages/ModelWarehousePage';
+import { WorkspaceModes, ExportRecovery } from './components/WorkspaceModes';
+import { CloudWriter } from './components/CloudWriter';
 import { StudioPage } from './pages/StudioPage';
 import { AppProvider, useApp } from './store/AppContext';
 
 const MainShell: React.FC = () => {
-  const { navPage, toast, dismissToast, cleanupTarget, accountOpen, backendMode, colab, cancellingConnection } = useApp();
+  const { queue, jobs, preparingEnv, switchingModel, pipeline, navPage, verifyDrawerTarget, toast, dismissToast, cleanupTarget, accountOpen, backendMode, colab, cancellingConnection } = useApp();
   const [mobileComputeOpen, setMobileComputeOpen] = useState(false);
+
+  const {language,professional,cloudBusy,setCloudBusy} = useApp();
+  const [nativeActive,setNativeActive]=useState(false);
+  const pro = backendMode==='live' && professional;
+  const active = (backendMode==='live' && ['connected','connecting'].includes(colab.state)) || nativeActive || cloudBusy || preparingEnv || switchingModel || pipeline.overallStatus === 'running' || queue.releasing || jobs.some(j => ['running', 'queued', 'downloading_result'].includes(j.status));
+  React.useEffect(() => {
+    if (!('__TAURI_INTERNALS__' in window)) return;
+    let stale = false;
+    void import('@tauri-apps/api/core').then(({invoke}) => {
+      if (!stale) return invoke('protect_active_job', { active });
+    }).catch(() => {});
+    return () => { stale = true; };
+  }, [active]);
 
   return (
     <div
@@ -31,9 +46,17 @@ const MainShell: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0 h-full">
         <MobileHeader onOpenCompute={() => setMobileComputeOpen(true)} />
         <TopHeader />
+        {queue.recovery && <div role="status" className="px-5 py-3 text-sm bg-amber-100 text-amber-950">{queue.recovery}</div>}
 
         <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-6 md:pb-6 select-text">
-          {navPage === 'studio' && <StudioPage />}
+          {backendMode==='live' && <div hidden={navPage!=='studio'}>
+            <WorkspaceModes onActive={setNativeActive}/>
+          </div>}
+          {backendMode==='live' && (navPage==='studio'||navPage==='gallery') && <ExportRecovery/>}
+          {backendMode === 'live' && language && <div hidden={navPage !== 'studio'||pro}>
+            <CloudWriter onBusy={setCloudBusy} />
+          </div>}
+          {navPage === 'studio' && !pro && !language && <StudioPage />}
           {navPage === 'warehouse' && <ModelWarehousePage />}
           {navPage === 'gallery' && <GalleryPage />}
           {navPage === 'deploy' && <DeployLogsPage />}
@@ -53,7 +76,7 @@ const MainShell: React.FC = () => {
         <DriveConsentDialog />
       )}
 
-      {toast && (
+      {toast && !verifyDrawerTarget && (
         <div
           onClick={dismissToast}
           className="fixed bottom-20 left-4 right-4 md:left-auto md:bottom-5 md:right-6 z-50 cursor-pointer rounded-2xl border px-4 py-3 text-[14px] font-semibold shadow-[var(--shadow-md)] md:max-w-[440px]"

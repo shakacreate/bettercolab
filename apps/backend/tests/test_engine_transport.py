@@ -116,8 +116,8 @@ def test_engine_tunnel_to_gallery_and_unload(tmp_path, models, model_id):
         assert runtime.activity == 0
         await engine.unload_current()
         assert engine.current is None
-        assert runtime.calls == ["launch", "forward", "/system_stats", "/object_info",
-                                 "/prompt", "/history/abcd", "/view", "backup", "/free", "stop"]
+        assert runtime.calls == ["forward", "launch", "/system_stats", "/object_info",
+                                 "/prompt", "/history/abcd", "backup", "/view", "/free", "stop"]
 
     asyncio.run(check())
 
@@ -243,8 +243,9 @@ def test_partial_download_does_not_leave_published_files(tmp_path, models):
         cfg = {"localOutputDir": str(tmp_path / "output"), "backupToDrive": True}
         job = await jobs.submit(model, model["variants"][0], "t2i", {"prompt": "hello", "seed": 42}, cfg)
         await jobs.drain()
-        assert jobs.jobs[job.id].status == "failed"
-        assert "backup" not in runtime.calls
+        assert jobs.jobs[job.id].status == "unconfirmed"
+        assert jobs.paused and "回传待重试" in jobs.jobs[job.id].stepLabel
+        assert runtime.calls.count("backup") == 1  # Drive survives interrupted local transfer
         assert not any(f.is_file() for f in Path(cfg["localOutputDir"]).rglob("*"))
         await engine.aclose()
 
@@ -387,3 +388,24 @@ def test_minimax_h3_builtin_workflows_cover_all_tasks_and_variants(tmp_path, var
     assert ref2v["5"]["class_type"] == "MiniMaxH3ReferenceToVideo"
     assert ref2v["5"]["inputs"]["prompt"].startswith("<Picture 1>")
     assert ref2v["5"]["inputs"]["ref_images.ref_image_1"] == ["15", 0]
+
+
+def test_capability_transport_repair_without_relaunch(tmp_path, models, monkeypatch):
+    from bettercolab_backend.inference_engine import ComfyUIAdapter
+    model = models[0][0]
+    _graph(tmp_path, model)
+    runtime = FixtureRuntime()
+    async def reset():
+        runtime.calls.append("reset")
+    runtime.reset_forward = reset
+    def handle(req):
+        if req.url.path == "/object_info" and "reset" not in runtime.calls:
+            raise httpx.ReadError("transient")
+        return runtime.http(req)
+    monkeypatch.setattr(ComfyUIAdapter, "_can_reconnect", lambda self: True)
+    engine = InferenceEngine(runtime, ConfigStore(tmp_path), transport=httpx.MockTransport(handle))
+    async def run():
+        assert await engine.load_model(model, model["variants"][0]) == 29001
+        assert runtime.calls.count("launch") == 1 and runtime.calls.count("forward") == 2
+        await engine.unload_current()
+    asyncio.run(run())

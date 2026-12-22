@@ -208,7 +208,7 @@ def test_cancel_route_releases_exact_late_assignment_and_status_remains_fast(tmp
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("result", ["metadata", "cancel", "bad-request", "challenge", "timeout"])
+@pytest.mark.parametrize("result", ["metadata", "cancel", "bad-request", "challenge", "timeout", "no-browser"])
 def test_desktop_drive_requires_current_confirmation(tmp_path, monkeypatch, result):
     """The click resumes propagation only. It never marks Drive mounted."""
     from bettercolab_backend import drive_auth
@@ -229,6 +229,8 @@ def test_desktop_drive_requires_current_confirmation(tmp_path, monkeypatch, resu
         async def browser(link):
             assert link == uri
             opened.set()
+            if result == "no-browser":
+                raise OSError("no default browser")
 
         async def stats():
             return {"gpuName": "NVIDIA T4", "vramTotalGb": 15}
@@ -284,6 +286,28 @@ def test_desktop_drive_requires_current_confirmation(tmp_path, monkeypatch, resu
             status = (await local.get("status")).json()
             assert status["state"] == "connecting"
             prompt = {"promptId": status["drivePromptId"]}
+            assert (await local.post("drive-browser", json={"promptId": "0"*32})).status_code == 409
+            response = await local.post("drive-browser", json=prompt)
+            assert response.status_code == 200 and secret not in response.text
+            assert response.headers["cache-control"] == "no-store"
+            ticket = response.json()["ticket"]
+            assert ticket != prompt["promptId"]
+            assert 0 < response.json()["remainingSeconds"] <= 150
+            page = "drive-browser/" + ticket
+            headers = {"Sec-Fetch-Site": "none", "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate"}
+            assert (await local.get(page)).status_code == 403
+            assert (await local.get(page, headers={**headers, "Sec-Fetch-Site": "cross-site"})).status_code == 403
+            assert (await local.get("drive-browser/" + prompt["promptId"], headers=headers)).status_code == 410
+            redirect = await local.get(page, headers=headers)
+            assert redirect.status_code == 303 and redirect.headers["location"] == uri
+            assert redirect.headers["referrer-policy"] == "no-referrer"
+            assert redirect.headers["cache-control"] == "no-store" and not redirect.content
+            assert (await local.post("drive-browser", json={**prompt, "reopen": True})).json()["requested"] is False
+            if result in ("metadata", "no-browser"):
+                manager._confirmation._retry_at = 0
+                reopened = await local.post("drive-browser", json={**prompt, "reopen": True})
+                assert reopened.json()["ticket"] == ticket
+                assert reopened.json()["requested"] == (result == "metadata")
             assert (await local.post("drive-confirm", json={"promptId": "0"*32})).status_code == 409
             assert not task.done() and calls == [("GET", "true"), ("POST", "true")]
             if result == "cancel":
@@ -291,10 +315,12 @@ def test_desktop_drive_requires_current_confirmation(tmp_path, monkeypatch, resu
             elif result != "timeout":
                 assert (await local.post("drive-confirm", json=prompt)).status_code == 204
             response = await asyncio.wait_for(task, 2)
+            assert (await local.get(page, headers=headers)).status_code == 410
+            assert (await local.post("drive-browser", json=prompt)).status_code == 409
             assert (await local.post("drive-confirm", json=prompt)).status_code == 409
             assert "drivePromptId" not in (await local.get("status")).json()
             assert calls.count(("POST", "false")) == (0 if result in ("cancel", "timeout") else 1)
-            if result == "metadata":
+            if result in ("metadata", "no-browser"):
                 assert response.json()["state"] == "connected"
                 await local.post("disconnect")
             elif result != "cancel":

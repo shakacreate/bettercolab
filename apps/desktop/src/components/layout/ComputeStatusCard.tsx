@@ -41,7 +41,7 @@ function Sparkline({ values, max }: { values: number[]; max: number }) {
 
 export const ComputeStatusCard: React.FC = () => {
   const {
-    colab,
+    colab, jobs, pipeline,
     connectionProgress,
     vramHistory,
     privacyBlur,
@@ -49,12 +49,14 @@ export const ComputeStatusCard: React.FC = () => {
     connectColab,
     disconnectColab,
     retryConnectColab,
+    connectionFailure,
     cancellingConnection,
     activeModel,
     activeVariant,
     preparingEnv,
     autoConnectAndPrepare
   } = useApp();
+  const {language,professional,cloudBusy} = useApp();
 
   const isConnected = colab.state === 'connected';
   const isConnecting = colab.state === 'connecting';
@@ -69,7 +71,9 @@ export const ComputeStatusCard: React.FC = () => {
 
   const idleMin = Math.floor(colab.idleRemainingSeconds / 60);
   const idleSec = colab.idleRemainingSeconds % 60;
-  const idleLabel = `${String(idleMin).padStart(2, '0')}:${String(idleSec).padStart(2, '0')}`;
+  const activeWork = preparingEnv || pipeline.overallStatus === 'running' ||
+    jobs.some(j => j.status === 'running' || j.status === 'downloading_result');
+  const idleLabel = activeWork ? '任务中暂停' : `${String(idleMin).padStart(2, '0')}:${String(idleSec).padStart(2, '0')}`;
 
   return (
     <div
@@ -104,12 +108,18 @@ export const ComputeStatusCard: React.FC = () => {
                   ? `已抢到 ${spec.shortName}（${connectPhase.step}/4）`
                   : '申请显卡中（1/4）'
                 : isError
-                  ? '连接异常（需重置）'
+                  ? '连接未完成'
                   : '云端实例未连接'}
           </span>
         </div>
       </div>
 
+      {!isConnecting && !isConnected && connectionFailure && (
+        <div role="alert" className="rounded-xl border px-3 py-2 text-[13px] leading-5 break-words"
+          style={{ color: 'var(--danger)', borderColor: 'var(--danger-border)', backgroundColor: 'var(--danger-soft)' }}>
+          {connectionFailure}
+        </div>
+      )}
       {isConnecting && !cancellingConnection && (
         <div
           role="status"
@@ -239,6 +249,10 @@ export const ComputeStatusCard: React.FC = () => {
             }}
           />
         </div>
+         {isConnected && <div className="flex justify-between text-xs" title="显存表示存储占用，GPU 利用率为最近一次采样">
+          <span>GPU 利用率 {colab.gpuUtilization == null ? '待采样' : colab.gpuUtilization + '%'}</span>
+          <span>内存 {colab.ramUsedGb.toFixed(1)} / {colab.ramTotalGb.toFixed(1)} GB</span>
+        </div>}
         {isConnected && <Sparkline values={vramHistory} max={colab.vramTotalGb} />}
       </div>
 
@@ -303,21 +317,21 @@ export const ComputeStatusCard: React.FC = () => {
         <div className="flex flex-col gap-2">
           <button
             type="button"
-            disabled={preparingEnv}
+            disabled={preparingEnv || cloudBusy}
             onClick={() =>
-              hasBuiltinWorkflow(activeModel.id)
+              !professional && !language && hasBuiltinWorkflow(activeModel.id)
                 ? void autoConnectAndPrepare(activeModel.id, activeVariant.id)
-                : void retryConnectColab()
+                : void retryConnectColab(undefined,professional || !!language)
             }
             className="w-full inline-flex items-center justify-center gap-2 rounded-full px-3 py-2.5 text-[14px] font-semibold text-white transition-colors disabled:opacity-60"
             style={{ backgroundColor: 'var(--accent)' }}
           >
             <Zap className="w-4 h-4" />
-            <span>{preparingEnv ? '正在重置并重连…' : '重置并重新连卡'}</span>
+            <span>{preparingEnv ? '正在核对上次连接…' : '清理本次连接并重试'}</span>
           </button>
           <button
             type="button"
-            disabled={preparingEnv}
+            disabled={preparingEnv || cloudBusy}
             onClick={() => void disconnectColab()}
             className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-semibold transition-colors disabled:opacity-50 hover:bg-[var(--danger-soft)]"
             style={{
@@ -327,15 +341,15 @@ export const ComputeStatusCard: React.FC = () => {
             }}
           >
             <Power className="w-3.5 h-3.5" />
-            <span>仅重置会话（不重连）</span>
+            <span>仅清理本次连接</span>
           </button>
         </div>
       ) : (
         <button
           type="button"
-          disabled={preparingEnv}
+          disabled={preparingEnv || cloudBusy}
           onClick={() =>
-            hasBuiltinWorkflow(activeModel.id)
+            !professional && !language && hasBuiltinWorkflow(activeModel.id)
               ? void autoConnectAndPrepare(activeModel.id, activeVariant.id)
               : void connectColab()
           }
@@ -343,7 +357,7 @@ export const ComputeStatusCard: React.FC = () => {
           style={{ backgroundColor: 'var(--accent)' }}
         >
           <Zap className="w-4 h-4" />
-          <span>{preparingEnv ? '正在连卡配环境…' : '一键连卡并配齐环境'}</span>
+          <span>{preparingEnv ? '正在连卡配环境…' : (language || professional) ? '仅连接 Colab' : '一键连卡并配齐环境'}</span>
         </button>
       )}
     </div>

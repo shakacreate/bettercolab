@@ -32,7 +32,7 @@ async function openOfficialUrl(url: string) {
 async function openOAuthConfigFolder(): Promise<string> {
   const tauriWindow = window as unknown as { __TAURI_INTERNALS__?: unknown };
   if (!tauriWindow.__TAURI_INTERNALS__) {
-    return '浏览器预览模式下，请在本机应用配置目录中将下载的客户端 JSON 命名为 google-oauth-client.json。';
+    return '浏览器预览模式下，请在运行后端的用户主目录下的 .bettercolab 目录中将下载的客户端 JSON 命名为 google-oauth-client.json。';
   }
   const { invoke } = await import('@tauri-apps/api/core');
   const dir = await invoke<string>('get_oauth_config_dir');
@@ -105,7 +105,7 @@ export function GoogleAccountDialog() {
     cancelLogin,
     refreshAuthStatus,
     setAccountOpen,
-    setSettingsOpen
+    setSettingsOpen, setProfessional, language, setLanguage, setNavPage, cloudBusy
   } = useApp();
   const ref = useRef<HTMLDialogElement>(null);
   const [method, setMethod] = useState<AuthMethod>('auto');
@@ -189,6 +189,12 @@ export function GoogleAccountDialog() {
           {auth.authenticated ? `已绑定：${auth.email || 'Google 账号'}` : restore ? '检测到已保存的账号。重启后请点一次「确认绑定」以恢复当前会话。' : '当前没有绑定 Google 账号。'}
         </p>
 
+        {backendMode === 'live' && !android && <button type="button"
+          className="rounded-xl border py-2 px-3 font-medium text-[var(--accent)]"
+          disabled={!!authBusy || cloudBusy}
+          onClick={()=>{setAccountOpen(false);setProfessional(false);setNavPage('studio');setLanguage(language || 'qwen3.5-9b');}}>
+          多账号管理 · Google / RunPod / Vast.ai
+        </button>}
         {backendMode === 'mock' ? (
           <p style={{ color: 'var(--warn)' }}>演示模式不会连接 Google。真实绑定请在设置中连接本地后端。</p>
         ) : android ? (
@@ -339,7 +345,7 @@ export function GoogleAccountDialog() {
               >
                 <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                   高级模式供已拥有 Google Colab scope 权限的自备桌面应用使用：在 Google Cloud 控制台下载「桌面应用」OAuth JSON，重命名为{' '}
-                  <code className="font-mono font-semibold">google-oauth-client.json</code> 后放入配置目录（请勿把密钥粘贴到聊天框）。
+                  <code className="font-mono font-semibold">google-oauth-client.json</code> 后放入配置目录。已设置 BETTERCOLAB_GOOGLE_OAUTH_CONFIG 时按指定文件名保存。授权 Drive 时请选择同一账号。请勿将配置文件放入源码或聊天框。
                 </p>
                 {auth.customClientConfigured === false && (
                   <p className="text-[13px] font-semibold" style={{ color: 'var(--warn)' }}>
@@ -373,7 +379,7 @@ export function GoogleAccountDialog() {
 
         {auth.authenticated && (
           <p className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-            登出或切换账号会结束当前账号的连接。切换时须重新完成授权。
+            登出会结束当前连接。已保存的登录可在断开实例后从多账号管理中切换。
           </p>
         )}
 

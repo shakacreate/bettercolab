@@ -26,7 +26,7 @@ def key(n):
 
 @asynccontextmanager
 async def subject(tmp_path):
-    (tmp_path / "ssh").mkdir(exist_ok=True)
+    (tmp_path / "ssh").mkdir(parents=True, exist_ok=True)
     async with httpx.AsyncClient(trust_env=False) as client:
         p = mod.ColabProvider(None, tmp_path, client=client)
         lines = []
@@ -481,14 +481,473 @@ def test_windows_ssh_command_accepts_known_hosts_options(tmp_path):
     res = subprocess.run(
         [
             ssh_exe, "-G", "-F", "none", "-p", "2222",
-            "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+            "-o", "StrictHostKeyChecking=yes", "-o", "CheckHostIP=no",
+            "-o", "ControlMaster=no", "-o", "ControlPath=none",
+            "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
             "-o", f"KexAlgorithms={ssh_transport.SAFE_KEX_ALGORITHMS}",
             "-o", "HostKeyAlgorithms=ecdsa-sha2-nistp256", "-o", "HostKeyAlias=bettercolab-test",
             "-o", f'UserKnownHostsFile="{known.as_posix()}"',
-            "-o", f'GlobalKnownHostsFile="{os.devnull}"',
+            "-o", "GlobalKnownHostsFile=none",
             "root@127.0.0.1",
         ],
         capture_output=True, text=True, timeout=10,
     )
     assert res.returncode == 0, res.stderr
     assert "hostkeyalgorithms ecdsa-sha2-nistp256" in res.stdout.lower()
+    assert "globalknownhostsfile none" in res.stdout.lower()
+
+
+def _real_ssh_packet(payload: bytes) -> bytes:
+    pad_len = 8 - ((len(payload) + 5) % 8)
+    if pad_len < 4:
+        pad_len += 8
+    pkt_len = 1 + len(payload) + pad_len
+    return pkt_len.to_bytes(4, "big") + bytes([pad_len]) + payload + (b"\x00" * pad_len)
+
+
+def _real_ssh_mpint(raw: bytes) -> bytes:
+    raw = raw.lstrip(b"\x00")
+    if not raw:
+        return (0).to_bytes(4, "big")
+    if raw[0] & 0x80:
+        raw = b"\x00" + raw
+    return _ssh_str(raw)
+
+
+def _make_real_ed25519_host_key():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    priv = ed25519.Ed25519PrivateKey.generate()
+    pub_raw = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    blob = _ssh_str(b"ssh-ed25519") + _ssh_str(pub_raw)
+    b64 = base64.b64encode(blob).decode("ascii")
+    return priv, blob, b64
+
+
+def _make_real_ssh_ws_handler(host_priv, host_blob, *, prepend_ignore: bool = False):
+    import hashlib
+    import hmac
+    import os
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import x25519
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    server_banner = b"SSH-2.0-OpenSSH_8.9p1 BetterColabFixture"
+
+    def derive(k_mpint, h, letter, length):
+        out = hashlib.sha256(k_mpint + h + letter + h).digest()
+        while len(out) < length:
+            out += hashlib.sha256(k_mpint + h + out).digest()
+        return out[:length]
+
+    async def handler(ws):
+        buf = bytearray()
+
+        async def readexactly(n):
+            while len(buf) < n:
+                msg = await ws.recv()
+                buf.extend(msg if isinstance(msg, bytes) else msg.encode("utf-8"))
+            out = bytes(buf[:n])
+            del buf[:n]
+            return out
+
+        async def readline():
+            while True:
+                idx = buf.find(b"\n")
+                if idx != -1:
+                    out = bytes(buf[: idx + 1])
+                    del buf[: idx + 1]
+                    return out
+                msg = await ws.recv()
+                buf.extend(msg if isinstance(msg, bytes) else msg.encode("utf-8"))
+
+        async def recv_plain():
+            hdr = await asyncio.wait_for(readexactly(4), 5)
+            plen = int.from_bytes(hdr, "big")
+            body = await asyncio.wait_for(readexactly(plen), 5)
+            return body[1 : plen - body[0]]
+
+        try:
+            await ws.send(server_banner + b"\r\n")
+            c_banner = (await asyncio.wait_for(readline(), 5)).rstrip(b"\r\n")
+            kexinit_s = (
+                b"\x14" + os.urandom(16)
+                + _ssh_str(b"curve25519-sha256")
+                + _ssh_str(b"ssh-ed25519")
+                + _ssh_str(b"aes128-ctr") * 2
+                + _ssh_str(b"hmac-sha2-256") * 2
+                + _ssh_str(b"none") * 2
+                + _ssh_str(b"") * 2
+                + b"\x00" + (0).to_bytes(4, "big")
+            )
+            prefix = _real_ssh_packet(b"\x02" + _ssh_str(b"noop")) if prepend_ignore else b""
+            await ws.send(prefix + _real_ssh_packet(kexinit_s))
+
+            kexinit_c = await recv_plain()
+            ecdh_init = await recv_plain()
+            q_c_len = int.from_bytes(ecdh_init[1:5], "big")
+            q_c = ecdh_init[5 : 5 + q_c_len]
+
+            s_priv = x25519.X25519PrivateKey.generate()
+            q_s = s_priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+            shared = s_priv.exchange(x25519.X25519PublicKey.from_public_bytes(q_c))
+            k_mpint = _real_ssh_mpint(shared)
+            h_hash = hashlib.sha256(
+                _ssh_str(c_banner) + _ssh_str(server_banner) + _ssh_str(kexinit_c) + _ssh_str(kexinit_s)
+                + _ssh_str(host_blob) + _ssh_str(q_c) + _ssh_str(q_s) + k_mpint
+            ).digest()
+            sig_blob = _ssh_str(b"ssh-ed25519") + _ssh_str(host_priv.sign(h_hash))
+            reply = b"\x1f" + _ssh_str(host_blob) + _ssh_str(q_s) + _ssh_str(sig_blob)
+            await ws.send(_real_ssh_packet(reply) + _real_ssh_packet(b"\x15"))
+
+            c_nk = await recv_plain()
+            if c_nk[:1] != b"\x15":
+                return
+
+            dec = Cipher(algorithms.AES(derive(k_mpint, h_hash, b"C", 16)),
+                         modes.CTR(derive(k_mpint, h_hash, b"A", 16))).decryptor()
+            enc = Cipher(algorithms.AES(derive(k_mpint, h_hash, b"D", 16)),
+                         modes.CTR(derive(k_mpint, h_hash, b"B", 16))).encryptor()
+            mac_s2c = derive(k_mpint, h_hash, b"F", 32)
+            seq_s = 4 if prepend_ignore else 3
+
+            async def recv_enc():
+                hdr = dec.update(await asyncio.wait_for(readexactly(4), 5))
+                plen = int.from_bytes(hdr, "big")
+                body = dec.update(await asyncio.wait_for(readexactly(plen), 5))
+                await asyncio.wait_for(readexactly(32), 5)
+                return body[1 : plen - body[0]]
+
+            async def send_enc(payload: bytes):
+                nonlocal seq_s
+                pad_len = 16 - ((len(payload) + 5) % 16)
+                if pad_len < 4:
+                    pad_len += 16
+                pkt_len = 1 + len(payload) + pad_len
+                plain = pkt_len.to_bytes(4, "big") + bytes([pad_len]) + payload + (b"\x00" * pad_len)
+                mac = hmac.new(mac_s2c, seq_s.to_bytes(4, "big") + plain, hashlib.sha256).digest()
+                seq_s += 1
+                await ws.send(enc.update(plain) + mac)
+
+            req = await recv_enc()
+            if req[:1] == b"\x05":
+                slen = int.from_bytes(req[1:5], "big")
+                await send_enc(b"\x06" + _ssh_str(req[5 : 5 + slen]))
+            ua = await recv_enc()
+            if ua[:1] == b"\x32":
+                await send_enc(b"\x33" + _ssh_str(b"publickey") + b"\x00")
+            try:
+                await asyncio.wait_for(ws.recv(), 2)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    return handler
+
+
+def _find_bundled_ssh_for_test():
+    import os
+    from pathlib import Path
+
+    env_path = os.environ.get("BETTERCOLAB_TEST_BUNDLED_SSH")
+    if env_path and Path(env_path).is_file():
+        return Path(env_path)
+    repo_root = Path(__file__).resolve().parents[3]
+    for candidate in (
+        repo_root / "apps" / "desktop" / "src-tauri" / "binaries" / "runtime" / "ssh.exe",
+        repo_root.parent / "unpacked-installer" / "runtime" / "ssh.exe",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def test_stderr_kind_classifies_all_pin_failures_without_leaking():
+    from bettercolab_backend import ssh_transport
+
+    cases = [
+        (b"", "none"),
+        (b"Warning: Permanently added 'x'\r\nroot@127.0.0.1: Permission denied (publickey).\r\n", "auth-none-rejected"),
+        (b"Failed to add the host to the list of known hosts (C:/secret).\r\nPermission denied (publickey).\r\n", "probe-write-failed"),
+        (b"WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\r\nHost key verification failed.\r\n", "host-key-conflict"),
+        (b"command-line line 0: Bad configuration option: foo", "config-error"),
+        (b"Unable to negotiate with 127.0.0.1: no matching host key type found.", "negotiation"),
+        (b"kex_exchange_identification: Connection closed by remote host", "closed"),
+        (b"ssh: connect to host 127.0.0.1 port 22: Connection refused", "refused"),
+        (b"ssh: connect to host 127.0.0.1 port 22: Operation timed out", "timeout"),
+        (b"some unexpected private STDERR_PRIVATE text", "other"),
+    ]
+    for raw, expected in cases:
+        assert ssh_transport.stderr_kind(raw) == expected
+
+
+def test_real_openssh_pin_handles_uppercase_endpoint_special_paths_and_bundled_runtime(tmp_path, monkeypatch):
+    import shutil
+    import sys
+    from pathlib import Path
+    from bettercolab_backend import runtime_tools, ssh_transport
+
+    bundled = _find_bundled_ssh_for_test()
+    sys_ssh = shutil.which("ssh")
+    candidates = []
+    if bundled is not None:
+        candidates.append(("bundled", bundled))
+    if sys_ssh is not None:
+        candidates.append(("system", Path(sys_ssh)))
+    if not candidates:
+        pytest.skip("OpenSSH client not installed")
+
+    host_priv, host_blob, expected_b64 = _make_real_ed25519_host_key()
+    mixed_rt = mod.Runtime("m-s-AbC123XyZ", "https://fixture.prod.colab.dev", "TOKEN_NEVER_ECHO", "L4", "L4")
+
+    async def run():
+        for label, exe_path in candidates:
+            # Verify frozen runtime_tools resolution when bundled ssh.exe is available.
+            if label == "bundled":
+                monkeypatch.setattr(sys, "frozen", True, raising=False)
+                monkeypatch.setattr(sys, "executable", str(exe_path.parent.parent / "bettercolab-backend.exe"))
+                assert Path(runtime_tools.required("ssh")) == exe_path
+            else:
+                monkeypatch.setattr(sys, "frozen", False, raising=False)
+                monkeypatch.setattr(runtime_tools, "required", lambda name, _p=str(exe_path): _p if name == "ssh" else name)
+
+            state_dir = tmp_path / f"测试 dir %d {label}"
+            async with subject(state_dir) as (p, logs), ws_fixture(
+                monkeypatch, _make_real_ssh_ws_handler(host_priv, host_blob, prepend_ignore=True)
+            ):
+                alias, known_path = await p._known_hosts(mixed_rt, PUBLIC)
+                assert alias == "bettercolab-m-s-abc123xyz"
+                assert known_path.read_text("ascii").split() == [alias, "ssh-ed25519", expected_b64]
+                assert not list((state_dir / "ssh").glob(".probe-*"))
+                assert any("probe=ok" in line and "stderr=auth-none-rejected" in line for line in logs)
+                assert any("hostkeys=ssh-ed25519" in line for line in logs)
+                check_private(*logs)
+
+                # Verify real OpenSSH rejects a mismatched host key under StrictHostKeyChecking=yes.
+                other_priv, other_blob, _ = _make_real_ed25519_host_key()
+                async with ws_fixture(monkeypatch, _make_real_ssh_ws_handler(other_priv, other_blob)):
+                    relay = await p._relay(mixed_rt, PUBLIC)
+                    port = p._server_port(relay)
+                    proc = await asyncio.create_subprocess_exec(
+                        str(exe_path), "-F", "none", "-T", "-p", str(port),
+                        "-o", "StrictHostKeyChecking=yes", "-o", "CheckHostIP=no",
+                        "-o", "ControlMaster=no", "-o", "ControlPath=none",
+                        "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+                        "-o", "PreferredAuthentications=none",
+                        "-o", f"KexAlgorithms={ssh_transport.SAFE_KEX_ALGORITHMS}",
+                        "-o", "HostKeyAlgorithms=ssh-ed25519",
+                        "-o", f"HostKeyAlias={alias}",
+                        "-o", f'UserKnownHostsFile="{ssh_transport._quote_ssh_option_path(known_path)}"',
+                        "-o", "GlobalKnownHostsFile=none",
+                        "root@127.0.0.1", "exit 0",
+                        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                        **({"creationflags": 0x08000000} if sys.platform == "win32" else {}),
+                    )
+                    _, err = await asyncio.wait_for(proc.communicate(), 10)
+                    relay.close()
+                    await relay.wait_closed()
+                    assert proc.returncode == 255
+                    assert ssh_transport.stderr_kind(err) == "host-key-conflict"
+
+    asyncio.run(run())
+
+
+def test_pin_reports_unwritable_probe_write_failure_and_host_key_conflict(tmp_path, monkeypatch):
+    from pathlib import Path
+    from bettercolab_backend import ssh_transport
+
+    # 1. Pre-flight unwritable probe directory fails fast without launching ssh.
+    async def run_unwritable():
+        launched = []
+
+        async def should_not_spawn(*args, **kwargs):
+            launched.append(args)
+            raise AssertionError("ssh should not launch when probe dir is unwritable")
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", should_not_spawn)
+        async with subject(tmp_path) as (p, logs), ws_fixture(monkeypatch, banner_remote):
+            blocked = tmp_path / "ssh" / "not-a-dir"
+            blocked.write_text("file", encoding="ascii")
+            relay = await p._relay(RT, PUBLIC)
+            with pytest.raises(ProviderError) as exc:
+                await ssh_transport.pin_host_key(relay, alias="bettercolab-fixture", probe_path=blocked / ".probe.kh")
+            diag = str(exc.value)
+            assert "pin=probe-unwritable" in diag and "probe=unwritable" in diag
+            assert not launched and not p._relay_tasks
+            check_private(diag, *logs)
+
+    asyncio.run(run_unwritable())
+
+    # 2. Subprocess stderr classifications: probe-write-failed, host-key-conflict, alias-mismatch, empty.
+    async def run_classified():
+        for case, err_bytes, probe_content, expect_pin, expect_probe, expect_stderr in (
+            (
+                "write-fail",
+                b"Failed to add the host to the list of known hosts (C:/secret).\r\nPermission denied (publickey).\r\n",
+                None,
+                "probe-write-failed",
+                "missing",
+                "probe-write-failed",
+            ),
+            (
+                "conflict",
+                b"WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\r\nHost key verification failed.\r\n",
+                None,
+                "host-key-conflict",
+                "missing",
+                "host-key-conflict",
+            ),
+            (
+                "alias-mismatch",
+                b"root@127.0.0.1: Permission denied (publickey).\r\n",
+                f"other-host ssh-ed25519 {key(1)}\n",
+                "parse-failed",
+                "alias-mismatch",
+                "auth-none-rejected",
+            ),
+            (
+                "empty-file",
+                b"root@127.0.0.1: Permission denied (publickey).\r\n",
+                "",
+                "no-key",
+                "empty",
+                "auth-none-rejected",
+            ),
+        ):
+            async with subject(tmp_path / case) as (p, logs), ws_fixture(monkeypatch, banner_remote):
+                class FakeProc:
+                    returncode = None
+
+                    def __init__(self, port, target):
+                        self.port, self.target = port, target
+
+                    async def communicate(self):
+                        r, w = await asyncio.open_connection("127.0.0.1", self.port)
+                        try:
+                            await asyncio.wait_for(r.read(), 2)
+                        finally:
+                            w.close()
+                            await w.wait_closed()
+                        if probe_content is not None:
+                            self.target.write_text(probe_content, encoding="ascii")
+                        self.returncode = 255
+                        return b"", err_bytes
+
+                    def kill(self):
+                        self.returncode = -9
+
+                    async def wait(self):
+                        return self.returncode
+
+                async def spawn(exe, *args, **kwargs):
+                    ukh = next(a.split("=", 1)[1].strip('"') for a in args if isinstance(a, str) and a.startswith("UserKnownHostsFile="))
+                    return FakeProc(int(args[args.index("-p") + 1]), Path(ukh))
+
+                monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+                with pytest.raises(ProviderError) as exc:
+                    await p._known_hosts(RT, PUBLIC)
+                diag = str(exc.value)
+                assert f"pin={expect_pin}" in diag, (case, diag)
+                assert f"probe={expect_probe}" in diag, (case, diag)
+                assert f"stderr={expect_stderr}" in diag, (case, diag)
+                assert not list((tmp_path / case / "ssh").glob(".probe-*"))
+                assert not p._relay_tasks
+                check_private(diag, *logs)
+
+    asyncio.run(run_classified())
+
+
+def test_probe_forward_retries_only_transient_and_never_switches_gpu(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+
+    async def run():
+        # 1. Transient network error retries once in-place on the same instance and succeeds.
+        async with subject(tmp_path / "transient") as (p, logs):
+            p._runtime = RT
+            calls = []
+
+            async def flaky():
+                calls.append(1)
+                if len(calls) == 1:
+                    raise ProviderError("SSH 主机密钥确认期间通道中断。[ws=closed http=101 pin=network-error probe=missing rc=255 keys=0 stderr=closed]")
+
+            p._probe_forward_once = flaky
+            await p._probe_forward()
+            assert len(calls) == 2
+
+        # 2. Deterministic failures (host-key-conflict, probe-unwritable, parse-failed, 429) must NOT retry.
+        for err_msg in (
+            "远端主机身份密钥发生冲突。[ws=local-eof http=101 pin=host-key-conflict probe=missing rc=255 keys=0 stderr=host-key-conflict]",
+            "无法创建探测文件。[ws=not-opened http=- pin=probe-unwritable probe=unwritable rc=- keys=0 stderr=none]",
+            "格式未通过。[ws=local-eof http=101 pin=parse-failed probe=alias-mismatch rc=255 keys=0 stderr=auth-none-rejected]",
+            "限流。[ws=rejected http=429 pin=rate-limited probe=missing rc=255 keys=0 stderr=other]",
+        ):
+            async with subject(tmp_path / "noretry") as (p, _):
+                p._runtime = RT
+                calls = []
+
+                async def fail_once():
+                    calls.append(1)
+                    raise ProviderError(err_msg)
+
+                p._probe_forward_once = fail_once
+                with pytest.raises(ProviderError):
+                    await p._probe_forward()
+                assert len(calls) == 1, err_msg
+
+    asyncio.run(run())
+
+
+def test_connect_pin_failure_releases_only_owned_instance_without_switching_card(tmp_path, monkeypatch):
+    async def run():
+        alloc_calls = []
+        release_calls = []
+
+        async with subject(tmp_path) as (p, logs):
+            class FakeAuth:
+                ready = True
+                drive_mounted = False
+
+            p.auth = FakeAuth()
+            monkeypatch.setattr("bettercolab_backend.provider.runtime_tools.executable", lambda name: name)
+
+            async def fake_preflight(gpu):
+                return None
+
+            async def fake_allocate(gpu, high_mem):
+                alloc_calls.append((gpu, high_mem))
+                p._owned_endpoint = RT.endpoint
+                return RT
+
+            async def fake_stats():
+                return {"gpuName": "NVIDIA L4", "vramTotalGb": 24.0}
+
+            async def fake_mount(confirmation=None):
+                p.auth.drive_mounted = True
+
+            async def fake_probe():
+                raise ProviderError("远端主机身份密钥发生冲突。[ws=local-eof http=101 pin=host-key-conflict probe=missing rc=255 keys=0 stderr=host-key-conflict]")
+
+            async def fake_release(endpoint):
+                release_calls.append(endpoint)
+
+            monkeypatch.setattr(p, "_preflight", fake_preflight)
+            monkeypatch.setattr(p, "_allocate", fake_allocate)
+            monkeypatch.setattr(p, "_wait_first_stats", fake_stats)
+            monkeypatch.setattr(p, "_mount", fake_mount)
+            monkeypatch.setattr(p, "_probe_forward", fake_probe)
+            monkeypatch.setattr(p, "_release_endpoint", fake_release)
+
+            with pytest.raises(ProviderError, match="pin=host-key-conflict"):
+                await p.connect("L4", False)
+
+            assert alloc_calls == [("L4", False)]
+            assert release_calls == [RT.endpoint]
+            assert p._runtime is None and p._owned_endpoint is None
+            check_private(*logs)
+
+    asyncio.run(run())

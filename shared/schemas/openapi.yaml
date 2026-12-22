@@ -1,13 +1,313 @@
 openapi: 3.1.0
 info:
   title: BetterColab Local Backend API
-  version: 1.0.0
+  version: 1.4.0
   description: >
     BetterColab 本地控制端唯一 REST 契约。后端仅监听 127.0.0.1，
     所有实时进度、监控走势、校验结果和日志通过 /ws/events 推送。
 servers:
   - url: http://127.0.0.1:8765
 paths:
+  /api/v1/exports:
+    get:
+      summary: Probe writable output roots and list recoverable downloads
+      responses:
+        '200':
+          description: Available paths and original job references
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [path, fallback, errors, pending]
+                properties:
+                  path: {type: string}
+                  fallback: {type: boolean}
+                  errors: {type: array, items: {type: string}}
+                  pending:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, modelId, drive, createdAt]
+                      properties:
+                        id: {type: string}
+                        modelId: {type: string}
+                        drive: {type: boolean}
+                        path: {type: string}
+                        cloud: {type: string}
+                        createdAt: {type: string}
+  /api/v1/exports/{jobId}/retry:
+    post:
+      parameters:
+        - {name: jobId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Existing output saved without resubmission
+          content:
+            application/json:
+              schema: {type: object, required: [localPath], properties: {localPath: {type: string}}}
+        '400': {description: No matching saved artifact}
+        '409': {description: In use}
+        '503': {description: Transfer failed}
+  /api/v1/panel:
+    get:
+      responses:
+        '200':
+          description: Active private forwarded session
+          content:
+            application/json:
+              schema: &panelState
+                type: object
+                properties:
+                  kind: {enum: [chat, comfy]}
+                  modelId: {type: string}
+                  port: {type: integer, minimum: 1, maximum: 65535}
+                  workflows: {type: integer}
+                  opened: {type: boolean}
+                  closed: {type: boolean}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: {enum: [open, reopen, close]}
+                kind: {enum: [chat, comfy]}
+                modelId: {type: string, maxLength: 96}
+                variantId: {type: string, maxLength: 96}
+                source: {enum: [drive, hf]}
+                workflows: {type: boolean}
+                desktopOpen: {type: boolean, default: false}
+      responses:
+        '200':
+          description: Native session result
+          content:
+            application/json:
+              schema: *panelState
+        '400': {description: Invalid panel}
+        '409': {description: Unsafe transition}
+        '503': {description: Native service unavailable}
+  /api/v1/cloud/unload:
+    post:
+      summary: Unload the idle media engine on this Colab instance without releasing it
+      responses:
+        '200':
+          description: Engine unloaded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unloaded]
+                properties:
+                  unloaded: {const: true}
+        '409': {description: Unsafe to unload}
+  /api/v1/accounts:
+    post:
+      summary: Manage local vault profiles and query existing cloud instances
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              additionalProperties: false
+              properties:
+                action: {enum: [list, save, select, remove, addGoogle]}
+                provider: {enum: [google, runpod, vast], default: google}
+                accountId: {type: string, maxLength: 32}
+                label: {type: string, maxLength: 20}
+                apiKey: {type: string, maxLength: 512, writeOnly: true}
+      responses:
+        '200':
+          description: Public profile metadata only
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts]
+                additionalProperties: false
+                properties:
+                  accounts:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, provider, label]
+                      properties:
+                        id: {type: string}
+                        provider: {enum: [google, runpod, vast]}
+                        label: {type: string}
+                  instances:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, gpu, status, ssh, target]
+                      properties:
+                        id: {type: string}
+                        gpu: {type: string}
+                        status: {type: string}
+                        ssh: {type: string}
+                        target: {type: string, pattern: '^([a-f0-9]{32})?$'}
+        '400': {description: Unknown profile or invalid input}
+        '409': {description: Cannot change active account}
+  /api/v1/cloud/models:
+    get:
+      summary: 列出锁定的云端 GGUF 权重
+      responses:
+        "200":
+          description: 权重目录
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [models]
+                additionalProperties: false
+                properties:
+                  models:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, source, revision, filename, sizeBytes, sha256]
+                      properties:
+                        id: {type: string}
+                        source: {type: string}
+                        filename: {type: string}
+                        revision: {type: string, pattern: '^[a-f0-9]{40}$'}
+                        sizeBytes: {type: integer, minimum: 1}
+                        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+  /api/v1/cloud/instances:
+    post:
+      summary: 仅查询已存在的第三方实例，密钥不保存
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [provider, apiKey]
+              properties:
+                provider: {type: string, enum: [runpod, vast]}
+                apiKey: {type: string, format: password, writeOnly: true, minLength: 1, maxLength: 512}
+      responses:
+        "200":
+          description: 第一页实例及短时选择标识
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [instances]
+                additionalProperties: false
+                properties:
+                  instances:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, gpu, status, ssh, target]
+                      properties:
+                        id: {type: string}
+                        gpu: {type: string}
+                        status: {type: string}
+                        ssh: {type: string}
+                        target: {type: string, pattern: '^([a-f0-9]{32})?$'}
+        "400": {description: 无效的密钥格式}
+        "422": {description: 参数错误}
+        "503": {description: 平台不可用或拒绝访问}
+  /api/v1/cloud/run:
+    post:
+      summary: 在已有云机校验和保存权重或执行单轮生成，不分配实例
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [modelId]
+              properties:
+                target: {type: string, default: colab, pattern: '^(colab|[a-f0-9]{32})$'}
+                modelId: {type: string, minLength: 1, maxLength: 80}
+                remote: {type: string, default: '', maxLength: 140, pattern: '^([A-Za-z][A-Za-z0-9_-]{0,62}(:[A-Za-z0-9][A-Za-z0-9_.-]{0,62})?)?$'}
+                seed: {type: boolean, default: false}
+                fast: {type: boolean, default: false}
+                prompt: {type: string, default: '', maxLength: 1600}
+      responses:
+        "200":
+          description: 已校验的 SSD 缓存和生成结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cacheHit, text]
+                additionalProperties: false
+                properties:
+                  cacheHit: {type: boolean}
+                  text: {type: string, maxLength: 16000}
+        "400": {description: 未知模型或实例选择失效}
+        "409": {description: 已有活动或未连接}
+        "422": {description: 参数错误}
+        "503": {description: 云机执行失败}
+  /api/v1/local-llm:
+    get:
+      summary: 列出本地语言模型及下载进度
+      responses:
+        "200":
+          description: 本机模型目录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LocalModels' }
+  /api/v1/local-llm/download:
+    post:
+      summary: 下载并强校验本地权重
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [modelId]
+              properties:
+                modelId: { type: string, minLength: 1, maxLength: 80 }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LocalModels' }
+        "400": { description: 模型或参数不可用 }
+        "422": { description: 输入格式有误 }
+        "503": { description: 本地运行失败或忙碌 }
+  /api/v1/local-llm/generate:
+    post:
+      summary: 离线生成文本
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [modelId, prompt]
+              properties:
+                modelId: { type: string, minLength: 1, maxLength: 80 }
+                prompt: { type: string, minLength: 1, maxLength: 1200 }
+      responses:
+        "200":
+          description: 成功
+          content:
+            application/json:
+              schema: { type: object, required: [text], properties: { text: { type: string } } }
+        "400": { description: 模型或参数不可用 }
+        "422": { description: 输入格式有误 }
+        "503": { description: 本地运行失败或忙碌 }
   /api/v1/health:
     get:
       summary: 健康检查与后端版本信息
@@ -164,6 +464,54 @@ paths:
               schema:
                 $ref: "#/components/schemas/ColabStatus"
 
+  /api/v1/colab/drive-browser:
+    post:
+      summary: 取得本次 Drive 权限请求的临时本机入口，可请求系统重新打开浏览器
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [promptId]
+              properties:
+                promptId: { type: string, pattern: "^[a-f0-9]{32}$" }
+                reopen: { type: boolean, default: false }
+      responses:
+        "200":
+          description: 入口仅在本次等待期间有效，requested 只代表已请求打开
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ticket, requested, remainingSeconds]
+                properties:
+                  ticket: { type: string, pattern: "^[a-f0-9]{32}$" }
+                  requested: { type: boolean }
+                  remainingSeconds: { type: integer, minimum: 0 }
+        "409":
+          description: 授权已结束或请求不匹配
+        "422":
+          description: 参数错误
+
+  /api/v1/colab/drive-browser/{ticket}:
+    get:
+      summary: 仅供本机浏览器从地址栏进入本次 Google Drive 授权页
+      parameters:
+        - name: ticket
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[a-f0-9]{32}$" }
+      responses:
+        "303":
+          description: 跳转到本次由 Google 返回且经过校验的 HTTPS 地址
+        "403":
+          description: 拒绝脚本请求、嵌入和跨站跳转
+        "410":
+          description: 入口无效或已过期
+
   /api/v1/colab/drive-confirm:
     post:
       summary: 确认本次浏览器操作已完成，继续向 Google 验证 Drive 权限
@@ -193,6 +541,35 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ColabStatus"
+
+  /api/v1/workflows:
+    post:
+      summary: 静态校验并保存当前模型变体的自定义 ComfyUI 工作流
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [modelId, variantId, graph]
+              additionalProperties: false
+              properties:
+                modelId: { type: string }
+                variantId: { type: string }
+                graph: { type: object, minProperties: 1, maxProperties: 160 }
+      responses:
+        "200":
+          description: 可复用的任务标识
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [taskId]
+                properties:
+                  taskId: { type: string }
+        "400": { description: 工作流或权重不受支持 }
+        "404": { description: 未找到对应模型变体 }
+        "503": { description: 服务忙 }
 
   /api/v1/models:
     get:
@@ -338,6 +715,7 @@ paths:
               type: object
               required: [variantId]
               properties:
+                source: { type: string, enum: [drive, hf], default: drive }
                 variantId: { type: string }
       responses:
         "200":
@@ -361,6 +739,7 @@ paths:
               required: [modelId, variantId]
               properties:
                 modelId: { type: string }
+                source: { type: string, enum: [drive, hf], default: drive }
                 variantId: { type: string }
       responses:
         "202":
@@ -393,8 +772,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [jobs]
+                required: [jobs, queue]
                 properties:
+                  queue: { $ref: "#/components/schemas/QueueSettings" }
                   jobs:
                     type: array
                     items: { $ref: "#/components/schemas/GenerationJob" }
@@ -411,6 +791,23 @@ paths:
                 modelId: { type: string }
                 variantId: { type: string }
                 taskId: { type: string }
+                count: { type: integer, minimum: 1, maximum: 64, default: 1 }
+                redrawId: { type: string }
+                shots:
+                  type: array
+                  minItems: 2
+                  maxItems: 24
+                  items:
+                    type: object
+                    required: [prompt, durationSec]
+                    additionalProperties: false
+                    properties:
+                      prompt: { type: string, minLength: 1, maxLength: 8000 }
+                      camera: { type: string }
+                      sound: { type: string }
+                      durationSec: { type: integer, minimum: 3, maximum: 8 }
+                autoDisconnect: { type: boolean }
+                pauseOnError: { type: boolean }
                 params: { type: object }
                 backupToDrive: { type: boolean }
       responses:
@@ -433,7 +830,67 @@ paths:
         "200":
           description: 已取消
 
+  /api/v1/chains/{batchId}/stitch:
+    post:
+      summary: 使用每段最新回传的作品重新拼接
+      parameters:
+        - { name: batchId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: 含新合片的本地画廊
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/GalleryItem" } }
+        "400": { description: 分镜不完整 }
+        "503": { description: 操作繁忙或拼接失败 }
+
+  /api/v1/queue:
+    patch:
+      summary: 调整待执行顺序或后续排程设置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QueueChange" }
+      responses:
+        "200":
+          description: 当前队列
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QueueSettings" }
+        "400": { description: 队列已变化 }
+        "503": { description: 正在释放 }
+
   /api/v1/gallery:
+    patch:
+      summary: 收藏、取消收藏或移动未收藏作品到本地废片目录
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ids, action]
+              properties:
+                ids: { type: array, minItems: 1, maxItems: 128, items: { type: string } }
+                action: { type: string, enum: [favorite, unfavorite, archive] }
+      responses:
+        "200":
+          description: 最新作品
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/GalleryItem" } }
+        "400": { description: 作品无效 }
+        "503": { description: 服务忙 }
     get:
       summary: 获取本地已保存作品与 Drive 备份状态列表
       responses:
@@ -471,6 +928,22 @@ paths:
 
 components:
   schemas:
+    LocalModels:
+      type: object
+      required: [models]
+      properties:
+        models:
+          type: array
+          items:
+            type: object
+            required: [id, filename, sizeBytes, source, installed, downloadedBytes]
+            properties:
+              id: { type: string }
+              source: { type: string }
+              filename: { type: string }
+              installed: { type: boolean }
+              sizeBytes: { type: integer }
+              downloadedBytes: { type: integer }
     AuthStatus:
       type: object
       required: [authenticated]
@@ -502,6 +975,8 @@ components:
         defaultVariantId: { type: string }
         preferredGpuTier: { type: string }
         idleTimeoutMinutes: { type: integer }
+        cacheWeightsOnSsd: { type: boolean, default: false }
+        experimentalT4H3: { type: boolean, default: false }
         onboardingCompleted: { type: boolean }
         networkProxyUrl:
           type: string
@@ -518,6 +993,8 @@ components:
         defaultVariantId: { type: string }
         preferredGpuTier: { type: string }
         idleTimeoutMinutes: { type: integer }
+        cacheWeightsOnSsd: { type: boolean, default: false }
+        experimentalT4H3: { type: boolean, default: false }
         onboardingCompleted: { type: boolean }
         networkProxyUrl:
           type: string
@@ -578,6 +1055,7 @@ components:
         gpuName: { type: string }
         vramTotalGb: { type: number }
         vramUsedGb: { type: number }
+        gpuUtilization: { type: integer, minimum: 0, maximum: 100 }
         ramTotalGb: { type: number }
         ramUsedGb: { type: number }
         driveTotalGb: { type: number }
@@ -587,6 +1065,7 @@ components:
         idleRemainingSeconds: { type: integer }
         activeModelId: { type: string }
         activeVariantId: { type: string }
+        activeSource: { type: string, enum: [drive, hf] }
         tunnelPort: { type: integer }
 
     FileVerifyItem:
@@ -654,6 +1133,24 @@ components:
           type: array
           items: { $ref: "#/components/schemas/PipelineStage" }
 
+    QueueChange:
+      type: object
+      additionalProperties: false
+      properties:
+        paused: { type: boolean }
+        pauseOnError: { type: boolean }
+        autoDisconnect: { type: boolean }
+        pending: { type: array, uniqueItems: true, items: { type: string } }
+    QueueSettings:
+      type: object
+      required: [pending, paused, pauseOnError, autoDisconnect, releasing]
+      properties:
+        paused: { type: boolean }
+        pauseOnError: { type: boolean }
+        autoDisconnect: { type: boolean }
+        recovery: { type: string }
+        releasing: { type: boolean }
+        pending: { type: array, uniqueItems: true, items: { type: string } }
     GenerationJob:
       type: object
       required: [id, modelId, variantId, taskId, outputType, status, progress, params, createdAt]
@@ -662,9 +1159,19 @@ components:
         modelId: { type: string }
         variantId: { type: string }
         taskId: { type: string }
+        batchId: { type: string }
+        segment: { type: integer }
+        segmentCount: { type: integer }
         outputType: { type: string, enum: ["video", "image", "audio"] }
-        status: { type: string, enum: [queued, running, downloading_result, completed, failed, cancelled] }
+        status: { type: string, enum: [queued, running, downloading_result, completed, failed, cancelled, unconfirmed] }
+        remoteId: { type: string }
+        cloudState: { type: string, enum: ["off", waiting, saved, failed, unknown] }
+        outputBytes: { type: integer, minimum: 1 }
+        outputSha256: { type: string, pattern: "^[0-9a-f]{64}$" }
         progress: { type: number }
+        startedAt: { type: string }
+        elapsedSeconds: { type: integer }
+        gpuTier: { type: string }
         stepLabel: { type: string }
         etaSeconds: { type: integer }
         params: { type: object }
@@ -686,6 +1193,7 @@ components:
         outputType: { type: string, enum: [video, image, audio] }
         localPath: { type: string }
         driveBackedUp: { type: boolean }
+        favorite: { type: boolean }
         driveBackupPath: { type: string }
         previewUrl: { type: string }
         params: { type: object }

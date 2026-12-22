@@ -344,14 +344,14 @@ export const ModelWarehousePage: React.FC = () => {
                     style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
                   >
                     <ShieldAlert className="w-4 h-4" />
-                    <span>缺文件阻断 ({report.verifiedCount}/{report.totalCount})</span>
+                    <span>未通过 ({report.totalCount - report.verifiedCount}/{report.totalCount})</span>
                   </span>
                 ) : (
                   <span
                     className="rounded-full px-3 py-1 text-[13px] font-semibold shrink-0"
                     style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
                   >
-                    尚未下载
+                    {report ? '未通过校验' : colab.state === 'connected' ? '待校验' : '待挂载核验'}
                   </span>
                 )}
               </div>
@@ -447,7 +447,7 @@ export const ModelWarehousePage: React.FC = () => {
                   >
                     <Download className="w-4 h-4" />
                     <span>
-                      {hasPartial
+                      {!report ? '先核验，再补齐' : hasPartial
                         ? '仅补齐缺失文件（断点续传）'
                         : weightStorageTarget === 'local_and_drive'
                           ? '下载并双存本地+云端'

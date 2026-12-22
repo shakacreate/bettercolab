@@ -1,3 +1,4 @@
+import { BatchGrid } from '../components/QueuePanel';
 import React, { useEffect, useState } from 'react';
 import { Cloud, Copy, Film, HardDrive, Image as ImageIcon, RotateCcw, Volume2, X } from 'lucide-react';
 import { useApp } from '../store/AppContext';
@@ -99,10 +100,10 @@ export const GalleryPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[22px] font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-            历史作品画廊（本地已保存 + Drive 备份状态）
+            作品画廊
           </h1>
           <p className="text-[14px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-            所有生成成品均已默认自动回传至你的本地目录，点击任意卡片可复现同款锁定配方与参数
+            本机作品与生成参数 · 云端备份位于「我的云端硬盘 / BetterColab / outputs / 模型名」
           </p>
         </div>
 
@@ -132,6 +133,7 @@ export const GalleryPage: React.FC = () => {
         </div>
       </div>
 
+      <BatchGrid render={item => <GalleryMediaPlayer item={item} privacyBlur={privacyBlur}/>}/>
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {items.map((item) => (
           <div
@@ -201,6 +203,7 @@ export const GalleryPage: React.FC = () => {
 
               <button
                 type="button"
+                hidden={Array.isArray(item.params.segments)}
                 onClick={(e) => {
                   e.stopPropagation();
                   loadGalleryParamsToStudio(item);
@@ -239,7 +242,18 @@ export const GalleryPage: React.FC = () => {
               <GalleryMediaPlayer item={selected} privacyBlur={privacyBlur} />
               <div className={`text-[13px] font-mono rounded-xl p-3 border ${privacyBlur ? 'privacy-blur' : ''}`} style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-default)' }}>
                 <div>本地路径：{selected.localPath}</div>
-                {selected.driveBackupPath && <div>Drive 备份：{selected.driveBackupPath}</div>}
+                {selected.driveBackupPath && <div className="break-all mt-2">Drive · {selected.driveBackupPath.replace('/content/drive/MyDrive/','我的云端硬盘 / ')}
+                  <button className="block mt-2 text-sm underline" onClick={async()=>{
+                    const filename=selected.driveBackupPath?.split('/').pop();
+                    if(!filename)return;
+                    const url='https://drive.google.com/drive/search?q='+encodeURIComponent(filename);
+                    try{
+                      if('__TAURI_INTERNALS__' in window){
+                        const {invoke}=await import('@tauri-apps/api/core');
+                        await invoke('open_external_url',{url});
+                      }else window.open(url,'_blank','noopener,noreferrer');
+                    }catch{window.prompt('请复制文件名到 Google Drive 搜索',filename)}
+                  }}>在 Drive 搜索此作品</button></div>}
                 <div>锁定配方：{selected.recipeVersion}</div>
               </div>
               <pre
@@ -260,6 +274,7 @@ export const GalleryPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  hidden={Array.isArray(selected.params.segments)}
                   onClick={() => {
                     loadGalleryParamsToStudio(selected);
                     setSelected(null);

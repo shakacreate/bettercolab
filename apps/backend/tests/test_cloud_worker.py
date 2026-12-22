@@ -103,8 +103,18 @@ def test_manifest_validation_does_not_follow_links(tmp_path, sample):
     outside.write_bytes(data)
     try:
         path.symlink_to(outside)
-    except OSError:
-        pytest.skip("symbolic links not enabled on host")
+    except OSError as exc:
+        # 未授予文件符号链接权限的 Windows 仍须验证真实的 NTFS 重解析路径。
+        if getattr(exc, "winerror", None) != 1314 or not hasattr(Path, "is_junction"):
+            raise
+        redirected = tmp_path / "redirected"
+        redirected.mkdir()
+        outside = redirected / path.name
+        outside.write_bytes(data)
+        path.parent.rmdir()
+        import _winapi
+        _winapi.CreateJunction(str(redirected), str(path.parent))
+        assert path.parent.is_junction() and path.read_bytes() == data
     with pytest.raises(ValueError):
         verify_weights(tmp_path, model, variant)
     with pytest.raises(ValueError):

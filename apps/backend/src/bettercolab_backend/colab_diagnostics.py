@@ -30,9 +30,9 @@ _HINT = {
     "permission": "账号或客户端未获授权；请核对登录账号、Colab 条款与授权范围。",
     "quota": "Google 拒绝本次配额申请；请检查账号配额或更换显卡。",
     "concurrent": "Google 拒绝并发实例申请，请在网页版核对正在运行的会话；不会自动释放其他实例。",
-    "hardware": "所选算力当前不可用；可换卡或稍后重试。",
+    "hardware": "所选显卡当前不可用，请换卡或稍后重试。",
     "format": "Google 拒绝请求参数或前置条件。",
-    "temporary": "Google 服务暂时无法完成请求；这不等于已确认无卡。",
+    "temporary": "Colab 暂时未能完成请求。",
 }
 # Generic human-readable messages may include PII. Classify, never return those strings.
 _PHRASES = (

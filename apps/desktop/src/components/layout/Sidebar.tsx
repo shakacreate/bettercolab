@@ -26,105 +26,28 @@ export const Sidebar: React.FC = () => {
   }, 0);
 
   return (
-    <aside
-      className="hidden md:flex w-[280px] shrink-0 h-full border-r flex-col justify-between p-4 gap-4 overflow-y-auto"
-      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-default)' }}
-    >
-      <div className="flex flex-col gap-5">
-        {/* Google 风格四色几何 Logo 区 */}
-        <div className="flex items-center justify-between px-1.5 pt-1">
-          <div className="flex items-center gap-2.5">
-            <div
-              className="w-10 h-10 rounded-2xl border flex items-center justify-center shadow-[var(--shadow-xs)]"
-              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
-            >
-              <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
-                <circle cx="8" cy="8" r="3.4" fill="#4285F4" />
-                <circle cx="16" cy="8" r="3.4" fill="#EA4335" />
-                <circle cx="8" cy="16" r="3.4" fill="#FBBC04" />
-                <circle cx="16" cy="16" r="3.4" fill="#34A853" />
-              </svg>
-            </div>
-            <div>
-              <div className="text-[17px] font-bold tracking-tight leading-tight" style={{ color: 'var(--text-primary)' }}>
-                BetterColab
-              </div>
-              <div className="text-[13px] leading-tight" style={{ color: 'var(--text-muted)' }}>
-                Google Colab 创作台
-              </div>
-            </div>
-          </div>
-          <span
-            className="rounded-full px-2.5 py-0.5 text-[12px] font-semibold"
-            style={{
-              backgroundColor: backendMode === 'live' ? 'var(--ok-soft)' : 'var(--bg-surface)',
-              color: backendMode === 'live' ? 'var(--ok)' : 'var(--text-secondary)'
-            }}
-          >
-            {backendMode === 'live' ? '实机后端' : '演示模式'}
-          </span>
-        </div>
-
-        {/* Google Material 3 大药丸激活导航 */}
-        <nav className="flex flex-col gap-1.5">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = navPage === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setNavPage(item.id)}
-                className="w-full text-left rounded-full px-4 py-2.5 flex items-center gap-3 transition-all"
-                style={{
-                  backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                  color: active ? 'var(--accent-on-soft)' : 'var(--text-secondary)'
-                }}
-              >
-                <div
-                  className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
-                  style={{
-                    backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
-                    color: active ? 'var(--accent)' : 'var(--text-secondary)'
-                  }}
-                >
-                  <Icon className="w-4 h-4" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className="text-[15px] font-semibold truncate"
-                      style={{ color: active ? 'var(--accent-on-soft)' : 'var(--text-primary)' }}
-                    >
-                      {item.label}
-                    </span>
-                    {item.id === 'warehouse' && brokenVariantCount > 0 && (
-                      <span
-                        className="rounded-full px-2 py-0.5 text-[12px] font-semibold leading-none"
-                        style={{ backgroundColor: 'var(--warn-soft)', color: 'var(--warn)' }}
-                      >
-                        {brokenVariantCount}待补齐
-                      </span>
-                    )}
-                  </div>
-                  <div
-                    className="text-[13px] truncate"
-                    style={{ color: active ? 'var(--accent-on-soft)' : 'var(--text-muted)' }}
-                  >
-                    {item.sub}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </nav>
+    <aside className="bc-rail hidden md:flex">
+      <div className="bc-brand">
+        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <defs><linearGradient id="brand-fill" x2=".85" y2="1"><stop stopColor="#6bf4ff"/><stop offset=".5" stopColor="#617fff"/><stop offset="1" stopColor="#916bff"/></linearGradient></defs>
+          <rect width="32" height="32" rx="9" fill="url(#brand-fill)"/>
+          <path fill="white" fillRule="evenodd" d="M9 6h9a5.3 5.3 0 0 1 3 9.7A5.6 5.6 0 0 1 18 26H9v-8l4.4-2.5v6.7h4.5a2.3 2.3 0 0 0 0-4.6h-3.4l6-3.5-7.1.1V10h4a2 2 0 0 1 0 4H9Z"/>
+        </svg>
+        <strong>BetterColab</strong><span>1.4.0</span>
       </div>
-
-      <div className="flex flex-col gap-3">
+      <nav aria-label="主导航">
+        <p className="bc-eyebrow">工作区</p>
+        {NAV_ITEMS.map(({id,label,icon:Icon})=><button type="button" key={id}
+          aria-current={navPage===id?'page':undefined} onClick={()=>setNavPage(id)}>
+          <Icon className="w-[17px] h-[17px]"/>{label}
+          {id==='warehouse' && brokenVariantCount>0 && <small>{brokenVariantCount} 待补齐</small>}
+        </button>)}
+      </nav>
+      <section className="bc-machine">
+        <p className="bc-eyebrow">计算资源 <span>{backendMode==='live'?'Google Colab':'演示模式'}</span></p>
         <ComputeStatusCard />
-
-        <GoogleAccountCard />
-      </div>
+      </section>
+      <footer><GoogleAccountCard /></footer>
     </aside>
   );
 };

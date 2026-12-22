@@ -199,6 +199,26 @@ class RecipeManager:
         else:
             self._entries[model_id] = deepcopy(item)
 
+    def add_task(self, model_id, task):
+        tasks = self._entries[model_id]["tasks"]
+        if not any(t["id"] == task["id"] for t in tasks):
+            tasks.append(deepcopy(task))
+
+    def restore_imports(self, root):
+        from .workflow_import import location, read_import
+        for manifest in self.list_manifests():
+            for variant in manifest["variants"]:
+                try:
+                    paths = sorted(location(root, manifest, variant).glob("import-*.json"))
+                except (OSError, ValueError):
+                    continue
+                for path in paths:
+                    try:
+                        task, _ = read_import(root, manifest, variant, path.stem)
+                        self.add_task(manifest["id"], task)
+                    except (OSError, ValueError, RecursionError):
+                        self.rejected.append((path.name, "自定义工作流校验失败"))
+
     def list_manifests(self) -> list[dict[str, Any]]:
         return deepcopy(list(self._entries.values()))
 

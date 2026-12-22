@@ -8,6 +8,8 @@ No public compute tunnel or notebook file. User approves Google OAuth/Drive in t
 """
 from __future__ import annotations
 
+from . import runtime_tools
+
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -22,6 +24,7 @@ import secrets
 import shlex
 import shutil
 import socket
+import tempfile
 import time
 from typing import Any
 from urllib.parse import urlencode, urlsplit
@@ -51,6 +54,11 @@ _KERNEL_RETRY_DELAY = 2.0
 _IDLE_GRACE_SECONDS = 5.0
 _WORKER_WARMUP_TIMEOUT = 25.0
 _UNCERTAIN_CONFIRM_SECONDS = 12.0
+# 慢请求先等完原申请核对窗口，避免在上游仍在分配时再次提交。
+_SLOW_ASSIGN_SECONDS = 25.0
+# Only slow, unexplained allocation 503s qualify for the longer CLI retry budget.
+# The grace window runs concurrently with the delay, never instead of it.
+_ASSIGN_BACKOFF = (10, 20, 40)
 _TRANSIENT_KERNEL_HTTP = {408, 425, 502, 503, 504}
 
 
@@ -60,6 +68,14 @@ def _timeout_setting(name: str, default: float, ceiling: float) -> float:
     except (ValueError, OverflowError):
         return default
     return min(value, ceiling) if math.isfinite(value) and value > 0 else default
+
+
+class AllocationEmpty(ProviderError):
+    """原申请、账号实例和计费均已核对为空。"""
+
+
+class ReleasedAfterFailure(ProviderError):
+    """握手失败，且服务端已确认本次实例的释放请求。"""
 
 
 class _KernelNotReady(ProviderError):
@@ -105,6 +121,52 @@ def _safe_id(value: Any) -> str:
     return value
 
 
+def _probe_script(marker: str) -> str:
+    return f"""
+import errno, socket, threading, time
+def _bc_listen():
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        listener.bind(('127.0.0.1', 8188))
+        listener.listen(3)
+    except OSError as error:
+        listener.close()
+        if error.errno != errno.EADDRINUSE:
+            raise
+        print('BC_PORT_BUSY', flush=True)
+        return
+    def serve():
+        deadline = time.monotonic() + 15
+        with listener:
+            while time.monotonic() < deadline:
+                try:
+                    listener.settimeout(max(0.01, deadline - time.monotonic()))
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                try:
+                    with conn:
+                        conn.settimeout(3)
+                        request = b''
+                        while len(request) < 4:
+                            chunk = conn.recv(4 - len(request))
+                            if not chunk:
+                                break
+                            request += chunk
+                        if request == b'ping':
+                            listener.close()
+                            conn.sendall({marker.encode()!r})
+                            return
+                except OSError:
+                    if listener.fileno() == -1:
+                        return
+    threading.Thread(target=serve, daemon=True).start()
+    print('BC_PROBE_READY', flush=True)
+_bc_listen()
+"""
+
+
 def _argument_port(value: int) -> int:
     if type(value) is not int or not 1024 <= value <= 65535:
         raise ProviderError("推理端口必须是 1024–65535 的整数。")
@@ -129,6 +191,8 @@ class ColabProvider:
         # Only a response to our randomly generated nbh can establish ownership.
         self._pending_request: dict[str, str] | None = None
         self._owned_endpoint: str | None = None
+        self._release_at: float | None = None
+        self._pin_temp: tempfile.TemporaryDirectory | None = None
         self._uncertain_until: float | None = None
         self._draining_posts: set[asyncio.Task] = set()
         self._releasing: asyncio.Task | None = None
@@ -143,6 +207,8 @@ class ColabProvider:
         self._tunnel: asyncio.subprocess.Process | None = None
         self._tunnel_relay: ssh_transport.Relay | None = None
         self._tunnel_pair: tuple[int, int] | None = None
+        self._forward_generation: int | None = None
+        self._forward_after_ns = 0
         self._ssh_processes: set[asyncio.subprocess.Process] = set()
         self._relay_tasks: set[asyncio.Task] = set()
         self._identity_lock = asyncio.Lock()
@@ -155,7 +221,7 @@ class ColabProvider:
 
     @property
     def ready(self) -> bool:
-        return self.auth.ready and all(shutil.which(cmd) for cmd in ("ssh", "ssh-keygen"))
+        return self.auth.ready and all(runtime_tools.executable(cmd) for cmd in ("ssh", "ssh-keygen"))
 
     def _current(self) -> Runtime:
         if self._runtime is None:
@@ -250,6 +316,7 @@ class ColabProvider:
         return (await self._cu_info())[1]
 
     def clear_account_cache(self) -> None:
+        self._release_at = None
         self._account_epoch += 1
         self._last_cu = None
         self._last_cu_at = 0.0
@@ -269,7 +336,7 @@ class ColabProvider:
 
     async def _preflight(self, gpu: str) -> None:
         raw, (rem, rate) = await self._cu_info()
-        if rem <= 0:
+        if rem <= 0 and (gpu != "T4" or rate != 0):
             raise ProviderError("没有可用 Colab 计算单元；未申请实例。")
         # 0.8.1 guarantees only balance/rate/count. Do not interpret an
         # unrecognized eligibility representation as an authoritative empty list.
@@ -293,16 +360,36 @@ class ColabProvider:
             excluded = bool(matching & (denied or set())) or (allowed is not None and not matching & allowed)
         if excluded:
             raise ProviderError(f"Google 的可用资格列表不包含所选 {gpu}；未申请实例，请换卡。", status_code=409)
-        rows = await self._google("GET", "/tun/m/assignments", timeout=_CONTROL_TIMEOUT)
-        if not isinstance(rows, dict) or not isinstance(rows.get("assignments"), list):
-            raise ProviderError("无法核对已有 Colab 实例；为避免重复计费，未申请新实例。")
-        count = raw.get("assignmentsCount")
-        num = max(len(rows["assignments"]), count if type(count) is int and count >= 0 else 0)
+        num = await self._assignment_count(raw)
+        # 刚释放时账号计数与实例列表可能尚未同步。只等待，不接管列表中的实例。
+        if self._release_at is not None and time.monotonic() - self._release_at < 90 and (num or rate):
+            for delay in (1, 2, 4):
+                await self._progress("上一次释放已提交，正在等 Colab 更新实例和计费状态。无需取消。")
+                await asyncio.sleep(delay)
+                raw, (rem, rate) = await self._cu_info()
+                num = await self._assignment_count(raw)
+                if not num and not rate:
+                    break
+            if rem <= 0 and (gpu != "T4" or rate != 0):
+                raise ProviderError("没有可用 Colab 计算单元；未申请实例。")
+        if rem == 0:
+            await self._progress("当前无可用 CU，仅申请标准 T4。能否使用免费额度取决于 Google，请核对实际费率。")
         await self._progress(f"已核验 CU 余额 {rem:.2f}、账号消耗率 {rate:.2f}/小时、现有实例 {num} 个。")
         if num:
             # This is our single-runtime safety policy, not a claim about Google's quota.
-            raise ProviderError(f"账号已有 {num} 个实例；为防止重复计费，BetterColab 未申请新卡。"
-                                "请在 Colab 网页管理会话并自行核对；未释放任何已有实例。", status_code=409)
+            raise ProviderError(f"账号已有 {num} 个实例，当前费率 {rate:g} CU/小时。未申请新卡。"
+                                "请在 Colab 管理会话中核对，未释放任何已有实例。", status_code=409)
+        if rate:
+            raise ProviderError(f"实例列表为空，账号仍报告 {rate:g} CU/小时。已暂停申请，请稍后再试。", status_code=409)
+        self._release_at = None
+
+    async def _assignment_count(self, raw: dict) -> int:
+        rows = await self._google("GET", "/tun/m/assignments", timeout=_CONTROL_TIMEOUT)
+        count = raw.get("assignmentsCount", 0)
+        if (not isinstance(rows, dict) or not isinstance(rows.get("assignments"), list)
+                or type(count) is not int or count < 0):
+            raise ProviderError("无法核对已有 Colab 实例；为避免重复计费，未申请新实例。")
+        return max(len(rows["assignments"]), count)
 
     def _remember_endpoint(self, raw: Any) -> bool:
         if not isinstance(raw, dict) or "endpoint" not in raw:
@@ -325,7 +412,14 @@ class ColabProvider:
         path = "/tun/m/assign"
 
         async def prepare():
-            response = await self._google("GET", path, params=params, timeout=_CONTROL_TIMEOUT)
+            try:
+                response = await self._google("GET", path, params=params, timeout=_CONTROL_TIMEOUT)
+            except GoogleError as err:
+                if not err.unexplained_503:
+                    raise
+                await self._progress("读取原申请时收到 HTTP 503，2 秒后只重查状态，不提交新申请。")
+                await asyncio.sleep(2)
+                response = await self._google("GET", path, params=params, timeout=_CONTROL_TIMEOUT)
             if not isinstance(response, dict) or response.get("nbh", params["nbh"]) != params["nbh"]:
                 raise ProviderError("Google 未确认本次实例申请标识。")
             return response
@@ -356,10 +450,62 @@ class ColabProvider:
                     if self._pending_request is params:
                         accept(result)
 
+        async def reconcile_503(err, elapsed, attempt, last):
+            # 列表本身不能证明归属。读取账号前后都核对原申请，避免错过迟到的实例。
+            wait_for_late = attempt > 0 or elapsed >= _SLOW_ASSIGN_SECONDS
+            uncertain()
+            if not last and wait_for_late:
+                self._uncertain_until = max(self._uncertain_until, time.monotonic() + _ASSIGN_BACKOFF[attempt])
+            try:
+                result = await prepare()
+                if self._remember_endpoint(result):
+                    return result
+                if wait_for_late:
+                    remaining = self._uncertain_until - time.monotonic()
+                    await self._progress(
+                        f"{gpu} 第 {attempt+1} 次申请耗时 {elapsed:.1f} 秒，收到 HTTP 503。"
+                        f"正在核对迟到的实例和计费，约 {max(0, math.ceil(remaining))} 秒，可取消。")
+                    if remaining > 2:
+                        await asyncio.sleep(2)
+                        result = await prepare()
+                        if self._remember_endpoint(result):
+                            return result
+                    await asyncio.sleep(max(0, self._uncertain_until - time.monotonic()))
+                else:
+                    await asyncio.sleep(0.8)
+                account, (balance, rate) = await self._cu_info()
+                if type(account.get("assignmentsCount")) is not int:
+                    raise ProviderError("实例计数缺失。")
+                count = await self._assignment_count(account)
+                result = await prepare()
+                if self._remember_endpoint(result):
+                    return result
+                if not isinstance(result.get("token"), str) or not result["token"]:
+                    raise ProviderError()
+            except ProviderError:
+                raise ProviderError(f"{err} 未能核对本次申请的状态，请检查 Colab 管理会话和计费。",
+                                    status_code=503) from None
+            if count or rate:
+                raise ProviderError(f"HTTP 503。账号显示 {count} 个实例，费率 {rate:g} CU/小时。"
+                                    "本次申请归属尚未确认，已停止重试，请核对 Colab 管理会话。", status_code=503)
+            if last:
+                self._pending_request = None
+                self._uncertain_until = None
+                reason = ("连续两次 HTTP 503" if attempt == 1 else f"连续 {attempt+1} 次 HTTP 503") if previous_503 else "HTTP 503"
+                await self._progress("分配后核对完成，云端 0 个实例，0 CU/小时。")
+                raise AllocationEmpty(
+                    f"这次没拿到 {gpu}（{reason}）。云端 0 个实例，0 CU/小时。"
+                    "请换卡或稍后再试，无需重置。"
+                    + (f" {err}" if "status=" in str(err) else ""), status_code=503)
+            if balance <= 0 and gpu != "T4":
+                raise ProviderError("没有可用 Colab 计算单元，已停止重试。")
+            return result
+
         previous_503 = False
         raw = await prepare()
         if not self._remember_endpoint(raw):
-            for attempt in range(2):  # at most one short retry, regardless of old env settings
+            limit = 2
+            for attempt in range(1 + len(_ASSIGN_BACKOFF)):
                 xsrf = raw.get("token")
                 if not isinstance(xsrf, str) or not xsrf:
                     raise ProviderError("Google Colab 未确认实例申请。")
@@ -367,6 +513,7 @@ class ColabProvider:
                 # credential refresh. Once submitted, preserve its nbh.
                 bearer = await self._access_token()
                 self._pending_request = params
+                started = time.monotonic()
                 post = asyncio.create_task(self._google("POST", path, params=params, bearer=bearer,
                                            headers={"X-Goog-Colab-Token": xsrf}, timeout=assign_timeout))
                 try:
@@ -393,9 +540,22 @@ class ColabProvider:
                         if self._uncertain_until is None:
                             self._pending_request = None
                         raise
-                    repeated_503 = previous_503 and err.unexplained_503
-                    previous_503 = err.unexplained_503
+                    elapsed = time.monotonic() - started
                     await self._progress(f"{err} 正在只读核对本次申请。")
+                    if err.unexplained_503:
+                        if attempt == 0 and elapsed >= _SLOW_ASSIGN_SECONDS:
+                            limit = 1 + len(_ASSIGN_BACKOFF)
+                        # Fast failures or a different class of error must not
+                        # inherit additional attempts from a previous timeout.
+                        if elapsed < _SLOW_ASSIGN_SECONDS:
+                            limit = min(limit, 2)
+                        raw = await reconcile_503(err, elapsed, attempt, attempt + 1 >= limit)
+                        if self._owned_endpoint:
+                            break
+                        previous_503 = True
+                        await self._progress(f"未拿到 {gpu}，云端 0 个实例，0 CU/小时。"
+                                             f"使用同一申请标识重试 {gpu}（第 {attempt+2}/{limit} 次），可取消。")
+                        continue
                     try:
                         raw = await prepare()
                     except ProviderError:
@@ -405,16 +565,9 @@ class ColabProvider:
                         break
                     if self._uncertain_until is None and isinstance(raw.get("token"), str) and raw["token"]:
                         self._pending_request = None
-                    if repeated_503:
-                        raise ProviderError(
-                            f"{err} 连续两次 HTTP 503，Google 未返回具体分配结果。"
-                            "请先检查 Colab 管理会话，确认没有遗留实例。可在 colab.research.google.com "
-                            "手动连接一次所选显卡并释放，或换卡（如 T4）、切换网络出口后重试。",
-                            status_code=503,
-                        ) from None
                     if attempt or not err.retryable:
                         raise
-                    await self._progress("原申请尚未返回实例，使用同一申请标识短重试一次。")
+                    await self._progress("Google 暂未确认原申请，已核对同一申请标识。仅重试一次，不换卡或并行申请。")
                     await asyncio.sleep(0.4)
                 except ProviderError:
                     uncertain()
@@ -526,7 +679,10 @@ class ColabProvider:
                         result: list[str] = []
                         partial = ""
                         result_size = 0
+                        if generation != self._generation or self._runtime is not runtime:
+                            raise ProviderError("原实例已变化，停止重试。")
                         sent = False
+                        sending = False
                         try:
                             await self._ensure_runtime_token(runtime)
                             try:
@@ -540,13 +696,15 @@ class ColabProvider:
                             params = {"session_id": session, "colab-runtime-proxy-token": runtime.proxy_token}
                             wire = f"wss://{urlsplit(runtime.origin).hostname}/api/kernels/{kid}/channels?{urlencode(params)}"
                             # Jupyter's default text protocol, without v1 binary subprotocol.
-                            async with ws_connect(wire, additional_headers=headers, proxy=ws_proxy(wire,self._proxy_setting()), open_timeout=20,
+                            async with ws_connect(wire, additional_headers=headers, proxy=ws_proxy(wire,self._proxy_setting()), open_timeout=35 if slot == "worker" else 20, close_timeout=2,
                                                   max_size=16 * 1024 * 1024) as ws:
                                 req = self._message("execute_request", "shell", session, {
                                     "code": source, "silent": False, "store_history": False,
                                     "user_expressions": {}, "allow_stdin": allow_drive, "stop_on_error": True,
                                 })
                                 mid = req["header"]["msg_id"]
+                                # 进入发送阶段后结果可能不确定，不能重放部署、下载或启动脚本。
+                                sending = True
                                 await ws.send(json.dumps(req))
                                 sent = True
                                 replied = False
@@ -619,9 +777,14 @@ class ColabProvider:
                                     await on_line(partial.rstrip("\r"))
                             break
                         except (TimeoutError, asyncio.CancelledError) as exc:
-                            if slot == "telemetry" and not isinstance(exc, asyncio.CancelledError):
-                                # 及时清理可能已僵死或断开的 telemetry 内核缓存，便于下次重连新内核
-                                self._kernel_ids.pop("telemetry", None)
+                            if slot == "worker" and not sending and isinstance(exc, TimeoutError):
+                                if attempt == 0:
+                                    await self._progress("工作内核握手超时，命令尚未发送，正在原实例重连。")
+                                    await asyncio.sleep(_KERNEL_RETRY_DELAY)
+                                    continue
+                                raise _KernelNotReady("工作内核握手超时，命令尚未发送。请在当前实例重试。") from None
+                            # A transport timeout does not establish kernel death.
+                            # Reuse it until the server confirms 404/410/dead.
                             if sent and slot != "telemetry" and self._runtime is runtime and (kid := self._kernel_ids.get(slot)):
                                 with suppress(Exception):
                                     resp = await asyncio.shield(self._http.post(
@@ -638,6 +801,8 @@ class ColabProvider:
                                 raise _KernelNotReady("Colab Python 内核暂未及时响应。") from None
                             if slot == "worker" and (not sent or not worker_interrupted):
                                 self._kernel_ids.pop("worker", None)
+                            if slot == "worker" and not sent:
+                                raise ProviderError("发送远端命令时超时，执行状态未知；未自动重发。") from None
                             raise ProviderError("Colab 远端任务超时，已请求中断对应的 Python 内核。") from None
                         except _KernelNotReady as exc:
                             err = exc
@@ -678,14 +843,15 @@ class ColabProvider:
                             err = _KernelNotReady("Colab Python 内核连接暂时中断。")
                         except (httpx.HTTPError, WebSocketException, OSError, ValueError, TypeError, AttributeError):
                             raise ProviderError("Colab Python 内核连接失败；请检查实例是否仍在线。") from None
-                        if not sent and slot != "telemetry" and attempt == 0:
+                        if not sending and slot != "telemetry" and attempt == 0:
                             await asyncio.sleep(_KERNEL_RETRY_DELAY)
                             continue
                         raise err from None
             except TimeoutError:
                 if slot == "telemetry":
-                    self._kernel_ids.pop("telemetry", None)
                     raise _KernelNotReady("Colab Python 内核暂未及时响应。") from None
+                if slot == "worker" and not sending:
+                    raise _KernelNotReady("工作内核连接超时，命令尚未发送。请在当前实例重试。") from None
                 if slot == "worker" and not worker_interrupted:
                     self._kernel_ids.pop("worker", None)
                 raise ProviderError("Colab 远端任务超时，已请求中断对应的 Python 内核。") from None
@@ -720,6 +886,31 @@ class ColabProvider:
             await self._warm_worker()
         return await self._execute(script, slot="worker", timeout=timeout, on_line=on_line)
 
+    async def read_job_receipt(self, output, key):
+        """Fetch just the atomic JSON file without occupying the execution kernel."""
+        import base64
+        if (not re.fullmatch(r"/content/BetterColab/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/runs/[a-f0-9]{32}/output", output)
+                or ".." in PurePosixPath(output).parts or not re.fullmatch("[0-9a-f]{32}", key)):
+            raise ValueError("非法回执路径。")
+        runtime = self._current()
+        epoch = self._generation
+        await self._ensure_runtime_token(runtime)
+        if epoch != self._generation or self._runtime is not runtime:
+            raise ProviderError("实例已变化。")
+        response = await self._http.get(
+            f"{runtime.origin}/api/contents{output}/bc-{key}.json",
+            headers={"X-Colab-Client-Agent": _AGENT, "X-Colab-Runtime-Proxy-Token": runtime.proxy_token},
+            params={"authuser": "0", "colab-runtime-proxy-token": runtime.proxy_token, "format":"text"},
+            timeout=12)
+        response.raise_for_status()
+        if len(response.content) > 65536:
+            raise ValueError("回执过大。")
+        raw = response.json()
+        content = raw["content"]
+        if raw.get("format") == "base64":
+            content = base64.b64decode(content)
+        return json.loads(content)
+
     async def _mount(self, confirmation: DriveConfirmation | None = None) -> None:
         output = await self._execute(
             "import os\nfrom google.colab import drive\ndrive.mount('/content/drive')\n"
@@ -733,20 +924,65 @@ class ColabProvider:
             raise ProviderError("远端没有确认 Google Drive 已挂载。")
         self.auth.drive_mounted = True
 
+    def _pin_directory(self) -> Path:
+        return Path(self._pin_temp.name) if self._pin_temp else getattr(self, "_pin_root", self.state_dir) / "ssh"
+
+    def _check_pin_directory(self) -> None:
+        """抢卡前检查探测文件的实际读写路径。备用目录只保存本次会话的主机公钥。"""
+        primary = self.state_dir / "ssh"
+        def check(folder):
+            if folder.is_symlink() or folder.resolve().parent != folder.parent.resolve():
+                raise ProviderError("SSH 记录目录指向其他位置，已停止申请。")
+            ssh_transport._verify_probe_writable(folder / f".probe-check-{secrets.token_hex(12)}.known_hosts")
+        from .config import work_dirs, probe_dir
+        self._storage_errors = []
+        self._pin_root = self.state_dir
+        for state in work_dirs(self.state_dir):
+            if state == self.state_dir:
+                continue
+            failure = probe_dir(state) or probe_dir(state / "ssh")
+            if failure:
+                self._storage_errors.append(failure)
+                continue
+            try:
+                check(state / "ssh")
+                self._pin_root = state
+                return
+            except OSError:
+                continue
+        try:
+            check(primary)
+            return
+        except OSError:
+            # 不将私钥移至临时目录。没有现成客户端身份时必须先修复原目录。
+            if not all((primary / f"identity_ed25519{suffix}").is_file() for suffix in ("", ".pub")):
+                raise ProviderError("本机 SSH 目录不可写，无法创建连接身份。请检查目录权限，尚未申请显卡。") from None
+        try:
+            self._pin_temp = tempfile.TemporaryDirectory(prefix="bettercolab-pin-", ignore_cleanup_errors=True)
+            check(self._pin_directory())
+        except OSError:
+            raise ProviderError("本机 SSH 和临时目录不可写，请检查目录权限。未申请显卡。") from None
+
     async def connect(self, gpu_tier: str, high_mem: bool, *,
                       confirmation: DriveConfirmation | None = None) -> dict[str, Any]:
         if (self._runtime is not None or self._pending_request is not None or self._owned_endpoint
                 or (self._releasing is not None and not self._releasing.done())):
             raise ProviderError("已有或尚待核对的 Colab 实例，请先断开。")
-        if not all(shutil.which(cmd) for cmd in ("ssh", "ssh-keygen")):
-            raise ProviderError("未发现操作系统 OpenSSH 客户端组件（ssh、ssh-keygen）。")
+        if not all(runtime_tools.executable(cmd) for cmd in ("ssh", "ssh-keygen")):
+            raise ProviderError("未发现 OpenSSH 客户端组件（ssh、ssh-keygen），请检查完整安装包。")
         if gpu_tier not in _GPU_TYPES:
             raise ProviderError("不支持所选 GPU 类型。")
         await self._progress("正在核验 CU、显卡资格与现有运行时。")
         await self._preflight(gpu_tier)
+        handshake = False
         try:
+            self._check_pin_directory()
+            for failure in getattr(self, "_storage_errors", ()):
+                await self._progress("SSH / 恢复目录预检受阻，已检查备用目录：" + failure)
+            if self._pin_temp:
+                await self._progress("本地记录目录只读，本次使用独立临时目录校验主机身份。请保持软件运行至成品回传。")
             await self._progress(f"正在向 Colab 请求分配 {gpu_tier}。")
-            self._runtime = await self._allocate(gpu_tier, high_mem)
+            self._runtime = await self._allocate(gpu_tier, high_mem and gpu_tier != "T4")
             self._generation += 1
             await self._progress("已收到实例，正在等待内核并核实显卡。")
             # Reject a mismatched A100 variant rather than redeploying or silently
@@ -770,7 +1006,9 @@ class ColabProvider:
             # Probe actual SSH forwarding now, not merely OpenSSH's local socket
             # readiness. A brief loopback listener on the remote kernel is enough.
             await self._progress("正在验证 SSH 回环隧道。")
+            handshake = True
             await self._probe_forward()
+            handshake = False
             await self._progress("正在读取实例与 Drive 初始监控。")
             return await self._wait_initial_telemetry()
         except (Exception, asyncio.CancelledError) as original:
@@ -778,6 +1016,7 @@ class ColabProvider:
             # If release fails, preserve Runtime for manual retry via disconnect().
             if isinstance(original, asyncio.CancelledError):
                 self._cancel_cleanup = True
+            had_instance = bool(self._owned_endpoint or self._runtime)
             try:
                 await asyncio.shield(self.disconnect())
             except Exception:
@@ -788,6 +1027,14 @@ class ColabProvider:
                     diagnostic + "Google 未确认释放本次申请；请点击断开重试并核对 Colab 管理会话，避免继续计费。",
                     status_code=getattr(original, "status_code", None),
                 ) from None
+            if had_instance and self._owned_endpoint is None and self._runtime is None:
+                with suppress(Exception):
+                    await self._progress("本次申请的实例已释放，未关闭账号中的其他会话。")
+                if handshake and isinstance(original, ProviderError):
+                    raise ReleasedAfterFailure(
+                        f"已拿到 {gpu_tier}，SSH 回环失败，本次实例已释放。{original}",
+                        status_code=original.status_code,
+                    ) from None
             raise
 
     async def _wait_first_stats(self) -> dict[str, Any]:
@@ -825,10 +1072,12 @@ class ColabProvider:
         code = """
 import json, os, subprocess
 data = {}
-p = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,memory.used',
+p = subprocess.run(['nvidia-smi', '--query-gpu=name,memory.total,memory.used,utilization.gpu',
                     '--format=csv,noheader,nounits'], capture_output=True, text=True)
 if p.returncode == 0 and p.stdout.strip():
-    name, size, used = p.stdout.splitlines()[0].rsplit(',', 2)
+    name, size, used, compute = p.stdout.splitlines()[0].rsplit(',', 3)
+    if compute.strip().isdigit() and 0 <= int(compute) <= 100:
+        data["gpuUtilization"] = int(compute)
     data.update(gpuName=name.strip(), vramTotalGb=round(float(size)/1024,3),
                 vramUsedGb=round(float(used)/1024,3))
 with open('/proc/meminfo', 'r', encoding='ascii') as f:
@@ -871,7 +1120,7 @@ print(json.dumps(data), flush=True)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not path.exists():
             proc = await asyncio.create_subprocess_exec(
-                "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path),
+                runtime_tools.required("ssh-keygen"), "-q", "-t", "ed25519", "-N", "", "-f", str(path),
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
@@ -906,22 +1155,29 @@ print(json.dumps(data), flush=True)
 
     async def _known_hosts(self, rt: Runtime, public_key: str) -> tuple[str, Path]:
         async with self._identity_lock:
+            alias = ("bettercolab-" + _safe_id(rt.endpoint)).lower()
             if self._known_identity is not None:
-                if self._known_identity[0] != "bettercolab-" + rt.endpoint:
+                if self._known_identity[0].lower() != alias:
                     raise ProviderError("实例与已固定的主机密钥不一致，已停止连接。")
                 return self._known_identity
-            alias = "bettercolab-" + _safe_id(rt.endpoint)
             generation = self._generation
             relay = await self._relay(rt, public_key)
-            probe = self.state_dir / "ssh" / f".probe-{alias}-{secrets.token_hex(8)}.known_hosts"
-            key_algo, key_b64, host_key_algos, summary = await ssh_transport.pin_host_key(
-                relay, alias=alias, probe_path=probe
-            )
+            probe = self._pin_directory() / f".probe-{alias}-{secrets.token_hex(8)}.known_hosts"
+            try:
+                key_algo, key_b64, host_key_algos, summary = await ssh_transport.pin_host_key(
+                    relay, alias=alias, probe_path=probe
+                )
+            except ProviderError:
+                self._record_limit(relay.trace)
+                raise
             if generation != self._generation:
                 raise ProviderError("实例已断开，未保存主机密钥。")
-            path = self.state_dir / "ssh" / f"{alias}-{secrets.token_hex(8)}.known_hosts"
-            with path.open("x", encoding="ascii") as f:
-                f.write(f"{alias} {key_algo} {key_b64}\n")
+            path = self._pin_directory() / f"{alias}-{secrets.token_hex(8)}.known_hosts"
+            try:
+                with path.open("x", encoding="ascii") as f:
+                    f.write(f"{alias} {key_algo} {key_b64}\n")
+            except OSError:
+                raise ProviderError("本机无法保存 SSH 主机记录，请检查目录权限。[pin=save-failed]") from None
             if os.name != "nt":
                 path.chmod(0o600)
             self._known_identity = alias, path
@@ -937,14 +1193,17 @@ print(json.dumps(data), flush=True)
             private_key, public_key = await self._key()
         alias, known = await self._known_hosts(rt, public_key)
         relay = await self._relay(rt, public_key, "cmd" if command is not None else "proxy")
+        quoted_known = ssh_transport._quote_ssh_option_path(known)
         args = [
-            "ssh", "-F", "none", "-T", "-i", str(private_key), "-p", str(self._server_port(relay)),
-            "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+            runtime_tools.required("ssh"), "-F", "none", "-T", "-i", str(private_key), "-p", str(self._server_port(relay)),
+            "-o", "StrictHostKeyChecking=yes", "-o", "CheckHostIP=no",
+            "-o", "ControlMaster=no", "-o", "ControlPath=none",
+            "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
             "-o", f"KexAlgorithms={ssh_transport.SAFE_KEX_ALGORITHMS}",
             "-o", f"ConnectTimeout={ssh_transport.SSH_CONNECT_TIMEOUT}", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
             "-o", f"HostKeyAlgorithms={self._known_host_key_algos}", "-o", f"HostKeyAlias={alias}",
-            "-o", f'UserKnownHostsFile="{known.as_posix()}"',
-            "-o", f'GlobalKnownHostsFile="{os.devnull}"',
+            "-o", f'UserKnownHostsFile="{quoted_known}"',
+            "-o", "GlobalKnownHostsFile=none",
             *options, "root@127.0.0.1",
         ]
         if command is not None:
@@ -983,7 +1242,7 @@ print(json.dumps(data), flush=True)
 
     async def _close_forward(self) -> None:
         proc, relay = self._tunnel, self._tunnel_relay
-        self._tunnel = self._tunnel_relay = self._tunnel_pair = None
+        self._tunnel = self._tunnel_relay = self._tunnel_pair = self._forward_generation = None
         if proc is not None:
             await self._stop_ssh(proc, relay)
 
@@ -992,17 +1251,35 @@ print(json.dumps(data), flush=True)
         async with self._forward_lock:
             await self._close_forward()
 
+    def _record_limit(self, trace):
+        if trace.http == 429:
+            self._forward_after_ns = time.monotonic_ns() + (trace.retry_after or 60) * 1_000_000_000
+            self.check_forward_limit()
+
+    def check_forward_limit(self):
+        remaining = self._forward_after_ns - time.monotonic_ns()
+        if remaining > 0:
+            raise ssh_transport.ForwardRateLimited((remaining + 999_999_999) // 1_000_000_000)
+
+    def forward_alive(self, remote_port: int) -> bool:
+        return bool(self._runtime is not None and self._forward_generation == self._generation
+                    and self._tunnel_pair and self._tunnel_pair[0] == remote_port
+                    and self._tunnel is not None and self._tunnel.returncode is None
+                    and self._tunnel_relay is not None and self._tunnel_relay.trace.ws == "open")
+
     async def forward(self, remote_port: int) -> int:
         return await self._forward(_argument_port(remote_port))
 
     async def _forward(self, remote_port: int) -> int:
         async with self._forward_lock:
             current = self._current()
-            if self._tunnel_pair and self._tunnel_pair[0] == remote_port and (
-                self._tunnel is not None and self._tunnel.returncode is None
-            ):
+            generation = self._generation
+            if self._releasing is not None and not self._releasing.done():
+                raise ProviderError("原实例正在释放，停止转发。")
+            if self.forward_alive(remote_port):
                 return self._tunnel_pair[1]
             await self._close_forward()
+            self.check_forward_limit()
             local = self._local_port()
             forward = f"127.0.0.1:{local}:127.0.0.1:{remote_port}"
             proc, relay = await self._ssh(current, [
@@ -1017,10 +1294,16 @@ print(json.dumps(data), flush=True)
                         _, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", local), 0.4)
                         w.close()
                         await w.wait_closed()
+                        if generation != self._generation or current is not self._runtime:
+                            raise ProviderError("原实例已断开，停止转发。")
+                        if proc.returncode is not None or relay.trace.ws != "open":
+                            break
+                        self._forward_generation = generation
                         self._tunnel, self._tunnel_relay, self._tunnel_pair = proc, relay, (remote_port, local)
                         return local
                     except (OSError, TimeoutError):
                         await asyncio.sleep(0.2)
+                self._record_limit(relay.trace)
                 reason = "超时" if proc.returncode is None else f"退出码 {proc.returncode}"
                 raise ProviderError(f"OpenSSH 严格主机校验或回环转发未完成（{reason}）。"
                                     f"{relay.trace.hint()} [{relay.trace.summary()}]")
@@ -1029,27 +1312,18 @@ print(json.dumps(data), flush=True)
                 raise
 
     async def _probe_forward_once(self) -> None:
+        # Probe the same loopback destination used by ComfyUI and the native
+        # worker. Only the short-lived echo socket goes away after a valid ping.
         marker = secrets.token_hex(24)
-        src = (
-            "import json,socket,threading\n"
-            "s=socket.socket();s.bind(('127.0.0.1',0));s.listen(3);s.settimeout(120)\n"
-            "def probe(s,m):\n"
-            " try:\n"
-            "  with s:\n"
-            "   while True:\n"
-            "    c,_=s.accept()\n"
-            "    with c:\n"
-            "     c.settimeout(3); received=c.recv(128)\n"
-            "     if received.startswith(b'ping'):\n"
-            "      c.sendall(m);break\n"
-            " except (OSError,TimeoutError):\n"
-            "  pass\n"
-            f"threading.Thread(target=probe,args=(s,{marker.encode()!r}),daemon=True).start()\n"
-            "print(json.dumps({'port':s.getsockname()[1]}),flush=True)\n"
-        )
+        generation = self._generation
+        port = await self.forward(8188)
+        validated = False
         try:
-            probe = json.loads((await self._execute(src, slot="mount", timeout=60.0)).strip().splitlines()[-1])
-            port = await self.forward(probe["port"])
+            response = await self._execute(_probe_script(marker), slot="mount", timeout=60.0)
+            if "BC_PORT_BUSY" in response.splitlines():
+                raise ProviderError("[PORT] 远端 8188 已被占用，无法验证回环，未终止其他进程。")
+            if "BC_PROBE_READY" not in response.splitlines():
+                raise ProviderError("未确认 SSH 回环探测器就绪。")
             r, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 4)
             try:
                 w.write(b"ping")
@@ -1057,36 +1331,69 @@ print(json.dumps(data), flush=True)
                 got = await asyncio.wait_for(r.readexactly(len(marker)), 8)
                 if not secrets.compare_digest(got, marker.encode()):
                     raise ProviderError("SSH 转发目标未通过真实性探测。")
-                await self._progress("OpenSSH 严格主机密钥校验和实例回环 ping 均已通过。")
             finally:
                 w.close()
                 await w.wait_closed()
-        except (OSError, ValueError, KeyError, IndexError, TimeoutError, asyncio.IncompleteReadError):
+            if generation != self._generation or not self.forward_alive(8188):
+                raise ProviderError("验证中的 SSH 连接已断开。")
+            await self._progress("OpenSSH 严格主机密钥校验和实例回环 ping 均已通过。保留隧道供引擎复用。")
+            validated = True
+        except (OSError, TimeoutError, asyncio.IncompleteReadError):
             raise ProviderError("Google 的 SSH 运行时未能通过回环端口转发的端到端验证。") from None
         finally:
-            async with self._forward_lock:
-                await self._close_forward()
+            if not validated:
+                async with self._forward_lock:
+                    if self._forward_generation == generation and self._tunnel_pair == (8188, port):
+                        await self._close_forward()
 
     async def _probe_forward(self) -> None:
-        # Drive 挂载完成后若 SSH WebSocket 握手偶发瞬时超时，在当前实例上原地重试一次，
-        # 避免误拆已抢到且刚挂载完 Drive 的显卡实例；任何安全/主机密钥不符错误则立刻中止。
+        # Drive 挂载完成后仅对明确的瞬时网络/超时故障在当前实例原地重试一次，
+        # 避免误拆已抢到且刚挂载完 Drive 的显卡实例；任何安全、权限、解析、协商或限流错误立刻中止。
         for attempt in range(2):
             try:
                 await self._probe_forward_once()
                 return
             except ProviderError as exc:
+                if isinstance(exc, ssh_transport.ForwardRateLimited):
+                    raise
                 msg = str(exc)
-                security_failure = (
+                non_retryable = (
                     "主机密钥不一致" in msg
+                    or "主机身份密钥发生冲突" in msg
+                    or "收到多把不同的主机密钥" in msg
+                    or "未通过 Google SSH 通道确认主机密钥" in msg
                     or "真实性探测" in msg
                     or "已断开" in msg
                     or "已切换" in msg
+                    or "[PORT]" in msg
+                    or bool(re.search(
+                        r"(?i)pin=(host-key-conflict|multiple-keys|unconfirmed-relay|"
+                        r"probe-unwritable|probe-write-failed|probe-unreadable|"
+                        r"parse-failed|negotiation-failed|config-error|launch-error|rate-limited)\b"
+                        r"|http[= ](400|401|403|404|429)\b"
+                        r"|permission denied|identification|fingerprint|host key verification failed",
+                        msg,
+                    ))
                 )
-                if attempt == 1 or security_failure:
+                transient = (
+                    "未能通过回环端口转发的端到端验证" in msg
+                    or "未确认 SSH 回环探测器就绪" in msg
+                    or "转发未完成（超时）" in msg
+                    or "主机密钥确认超时" in msg
+                    or bool(re.search(
+                        r"(?i)pin=(network-error|timeout)\b"
+                        r"|ws=(timeout|closed|network|peer-eof)\b"
+                        r"|http[= ](502|503|504)\b",
+                        msg,
+                    ))
+                )
+                if attempt == 1 or non_retryable or not transient:
                     raise
                 self._kernel_ids.pop("mount", None)
-                await self._progress("SSH 回环验证遇到瞬时网络波动，正在当前已挂载实例上原地重试一次…")
-                await asyncio.sleep(2.0)
+                await self._progress(
+                    f"SSH 回环验证遇到瞬时网络波动，正在当前已挂载实例上等待后原地重试一次…（首次诊断：{msg}）"
+                )
+                await asyncio.sleep(6.0)
 
     async def stream_weight(self, remote_path: str, sink, offset: int, expected: int) -> None:
         """Stream a verified Drive file into a caller-owned private handle, with a hard byte limit."""
@@ -1182,9 +1489,15 @@ print(json.dumps(data), flush=True)
             await self._stop_ssh(proc, None)
         self._kernel_ids.clear()
         if self._known_identity is not None:
-            self._known_identity[1].unlink(missing_ok=True)
+            # 本地清理失败不得中断后续云端释放。
+            with suppress(OSError):
+                self._known_identity[1].unlink(missing_ok=True)
             self._known_identity = None
             self._known_host_key_algos = "ssh-ed25519"
+        if self._pin_temp is not None:
+            with suppress(OSError):
+                self._pin_temp.cleanup()
+            self._pin_temp = None
         if self._pending_request is not None:
             # GET is non-allocating. An account-wide listing or a guessed
             # endpoint cannot prove ownership and must never trigger unassign.
@@ -1207,9 +1520,11 @@ print(json.dumps(data), flush=True)
         endpoint = self._owned_endpoint or (self._runtime.endpoint if self._runtime else None)
         if endpoint:
             await self._release_endpoint(endpoint)
+            self._release_at = time.monotonic()
             self._owned_endpoint = None
             self._runtime = None
         self._cancel_cleanup = False
+        self._forward_after_ns = 0
 
     async def close(self) -> None:
         # Never close the transport out from under a known release request.

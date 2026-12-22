@@ -1,4 +1,7 @@
 mod media_input;
+mod native_shell;
+#[cfg(target_os = "windows")]
+mod window_paths;
 use std::path::Path;
 use std::process::Child;
 #[cfg(not(target_os = "android"))]
@@ -18,6 +21,32 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+// 生成期间点击关闭只最小化，保留任务和回传通道。托盘仍可明确退出。
+static ACTIVE_JOB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+fn protect_active_job(active: bool) {
+    ACTIVE_JOB.store(active, std::sync::atomic::Ordering::Release);
+}
+
+// Coarse local lifecycle diagnostics only. Never include command lines or job contents.
+fn lifecycle(_app: &tauri::AppHandle, event: &'static str) {
+    use std::io::Write;
+    #[cfg(target_os = "windows")]
+    let Some(dir) = window_paths::log_dir() else { return };
+    #[cfg(not(target_os = "windows"))]
+    let Ok(dir) = _app.path().app_local_data_dir() else { return };
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    let path = dir.join("desktop-lifecycle.log");
+    let rotate = std::fs::metadata(&path).map(|m| m.len() > 128 * 1024).unwrap_or(false);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).write(true)
+        .append(!rotate).truncate(rotate).open(path) {
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_secs();
+        let _ = writeln!(file, "{} {} {} {}", time, env!("CARGO_PKG_VERSION"), std::process::id(), event);
+    }
+}
+
 struct SidecarState(Mutex<Option<Child>>);
 struct EmbeddedServerState(Mutex<Option<bettercolab_core::ServerHandle>>);
 
@@ -31,6 +60,8 @@ fn get_default_backend_url() -> String {
 /// 在系统文件管理器中打开本地成品保存目录（若不存在则先创建）
 #[tauri::command]
 fn open_local_folder(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    if !native_shell::local_dir(&path) {return Err("请选择有效的本机绝对目录".into());}
     let target = Path::new(&path);
     if !target.exists() {
         std::fs::create_dir_all(target)
@@ -39,10 +70,8 @@ fn open_local_folder(path: String) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        Command::new("explorer")
-            .arg(target)
-            .spawn()
-            .map_err(|err| format!("打开资源管理器失败: {}", err))?;
+        if !target.is_dir() { return Err("目标不是文件夹".into()); }
+        native_shell::open_dir(&path)?;
     }
 
     #[cfg(target_os = "macos")]
@@ -72,6 +101,8 @@ fn open_local_folder(path: String) -> Result<(), String> {
 /// 在系统默认浏览器中打开受信任的官方向导或控制台链接
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
+    #[cfg(windows)]
+    if native_shell::trusted_loopback(&url) {return native_shell::launch(&url);}
     if url.is_empty()
         || url.len() > 2048
         || url.chars().any(|c| c.is_control() || c.is_whitespace())
@@ -101,11 +132,7 @@ fn open_external_url(url: String) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        Command::new("rundll32")
-            .args(["url.dll,FileProtocolHandler", &url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|err| format!("打开系统浏览器失败: {}", err))?;
+        native_shell::launch(&url)?;
     }
 
     #[cfg(target_os = "macos")]
@@ -135,19 +162,36 @@ fn open_external_url(url: String) -> Result<(), String> {
 /// 获取并确保应用状态目录存在，便于用户放置自定义 OAuth 桌面客户端 JSON
 #[tauri::command]
 fn get_oauth_config_dir(app: tauri::AppHandle) -> Result<String, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| format!("获取应用配置目录失败: {}", err))?;
+    // 桌面侧与 Python 后端使用相同的目录，并尊重显式指定的客户端路径。
+    #[cfg(not(target_os = "android"))]
+    let dir = match std::env::var_os("BETTERCOLAB_GOOGLE_OAUTH_CONFIG").filter(|p| !p.is_empty()) {
+        Some(path) => std::path::absolute(path)
+            .map_err(|_| "无法解析客户端配置路径。".to_string())?
+            .parent().ok_or_else(|| "客户端配置路径缺少目录。".to_string())?.to_path_buf(),
+        None => app.path().home_dir().map_err(|_| "无法定位用户目录。".to_string())?.join(".bettercolab"),
+    };
+    #[cfg(target_os = "android")]
+    let dir = app.path().app_data_dir().map_err(|_| "无法定位应用目录。".to_string())?;
     std::fs::create_dir_all(&dir).map_err(|err| format!("创建应用配置目录失败: {}", err))?;
     Ok(dir.to_string_lossy().into_owned())
 }
 
 /// 彻底退出应用并关闭内嵌/旁路后端进程树
 #[tauri::command]
-fn exit_application(app: tauri::AppHandle) {
+fn exit_application(app: tauri::AppHandle) -> Result<(), String> {
+    if ACTIVE_JOB.load(std::sync::atomic::Ordering::Acquire) {
+        lifecycle(&app, "exit-blocked-active");
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        return Err("仍有云端连接或任务，请先确认成品已保存并明确释放实例，再退出。".into());
+    }
+    lifecycle(&app, "exit-requested");
     shutdown_backends(&app);
     app.exit(0);
+    Ok(())
 }
 
 /// 尝试在桌面端同级目录查找并静默启动外部 FastAPI sidecar 后端；Android 下直接走纯 Rust 内嵌内核
@@ -167,6 +211,9 @@ fn spawn_bundled_backend() -> Option<Child> {
     #[cfg(target_os = "windows")]
     {
         cmd.creation_flags(CREATE_NO_WINDOW);
+        if let Some(temp) = window_paths::child_temp() {
+            cmd.env("TEMP", temp).env("TMP", temp).env("TMPDIR", temp);
+        }
     }
 
     cmd.spawn().ok()
@@ -217,8 +264,35 @@ fn shutdown_backends(app: &tauri::AppHandle) {
     }
 }
 
+/// Open the effective export folder even when WebView2 isn't available.
+/// No caller-supplied paths, network access or runtime allocation.
+#[cfg(windows)]
+fn show_exports() -> Option<()> {
+    let backend = std::env::current_exe().ok()?.parent()?.join("bettercolab-backend.exe");
+    let mut probe = Command::new(backend);
+    probe.creation_flags(CREATE_NO_WINDOW).arg("--check-storage");
+    if let Some(dir) = window_paths::child_temp() {
+        probe.env("TEMP", dir).env("TMP", dir).env("TMPDIR", dir);
+    }
+    let output = probe.output().ok()?;
+    if !output.status.success() { return None; }
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let path = result.get("path")?.as_str()?;
+    if !Path::new(path).is_dir() { return None; }
+    open_local_folder(path.to_owned()).ok()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    if !window_paths::prepare() {
+        window_paths::notify_failure();
+        return;
+    }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--open-exports") {
+        std::process::exit(if show_exports().is_some() { 0 } else { 1 });
+    }
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_bettercolab_google_auth::init());
@@ -227,12 +301,14 @@ pub fn run() {
         .manage(SidecarState(Mutex::new(None)))
         .manage(EmbeddedServerState(Mutex::new(None)))
         .setup(|app| {
+            lifecycle(app.handle(), "start");
             let mut sidecar_started = false;
             if let Some(child) = spawn_bundled_backend() {
                 let state = app.state::<SidecarState>();
                 if let Ok(mut guard) = state.0.lock() {
                     *guard = Some(child);
                 };
+                lifecycle(app.handle(), "sidecar-spawned");
                 sidecar_started = true;
             }
 
@@ -288,8 +364,7 @@ pub fn run() {
                             }
                         }
                         "quit_app" => {
-                            shutdown_backends(app_ref);
-                            app_ref.exit(0);
+                            let _ = exit_application(app_ref.clone());
                         }
                         _ => {}
                     })
@@ -318,9 +393,26 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_page_load(|webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                lifecycle(webview.app_handle(), "webview-loaded");
+            }
+        })
+        .on_window_event(|window, event| {
+            #[cfg(target_os = "windows")]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && ACTIVE_JOB.load(std::sync::atomic::Ordering::Acquire) {
+                    lifecycle(window.app_handle(), "close-minimized-active");
+                    api.prevent_close();
+                    let _ = window.minimize();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            protect_active_job,
             get_default_backend_url,
             open_local_folder,
+            native_shell::choose_output_folder,
             open_external_url,
             get_oauth_config_dir,
             exit_application,
@@ -333,6 +425,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             shutdown_backends(app_handle);
+            lifecycle(app_handle, "exit");
         }
     });
 }

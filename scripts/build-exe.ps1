@@ -25,7 +25,7 @@ if (-not (Test-Path $VenvPython)) {
     Pop-Location
 }
 
-# 2. 运行后端 62 项契约测试
+# 2. 运行后端全部测试
 if (-not $SkipTests) {
     Write-Host "[2/4] 运行后端 pytest 验收测试..." -ForegroundColor Yellow
     Push-Location $BackendDir
@@ -56,5 +56,5 @@ Pop-Location
 
 Write-Host ""
 Write-Host "打包成功！成品位置：" -ForegroundColor Green
-Write-Host "  便携运行目录: $DesktopDir\src-tauri\target\release\bettercolab.exe"
+Write-Host "  应用及配套运行时: $DesktopDir\src-tauri\target\release\（请勿单独复制主程序）"
 Write-Host "  安装包目录:   $DesktopDir\src-tauri\target\release\bundle\"

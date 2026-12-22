@@ -21,7 +21,7 @@ from .config import resolve_shared
 from .models import LogEntry, LogLevel
 
 _TELEMETRY_ALLOWED = {
-    "vramUsedGb", "vramTotalGb", "ramUsedGb", "ramTotalGb", "driveUsedGb", "driveTotalGb",
+    "gpuUtilization", "vramUsedGb", "vramTotalGb", "ramUsedGb", "ramTotalGb", "driveUsedGb", "driveTotalGb",
     "cuRemaining", "cuBurnRatePerHour", "idleRemainingSeconds",
 }
 
@@ -50,6 +50,7 @@ def sanitize_log(message: str) -> str:
     value = _LOG_EMAIL.sub("[EMAIL]", value)
     value = re.sub(r"(?i)\bBearer\s+[^\s,;]+", "Bearer [REDACTED]", value)
     value = _LOG_SECRET.sub(r"\1[REDACTED]", value)
+    value = re.sub(r"(?i)\b[A-Z]:[\\/]Users[\\/][^\\/\s]+", "<HOME>", value)
     return value[:8192]
 
 
@@ -60,7 +61,15 @@ class EventHub:
         self._validator = Draft202012Validator(schema, format_checker=FormatChecker())
         self._subscribers: set[asyncio.Queue[dict[str, Any] | None]] = set()
         self._queue_size = queue_size
+        self.history = None
         self._logs: deque[dict[str, Any]] = deque(maxlen=max_logs)
+
+    def restore_failures(self, state):
+        from .diagnostics import History
+        self.history = History(state)
+        for stamp, message in self.history.messages():
+            self._logs.append(dict(id=uuid4().hex, timestamp=stamp, level="WARN",
+                                   source="diagnostics", message=message))
 
     @asynccontextmanager
     async def subscribe(self) -> AsyncIterator[asyncio.Queue[dict[str, Any] | None]]:
@@ -78,7 +87,10 @@ class EventHub:
             # Optional bounded enums permit transition notifications while retaining
             # compatibility with older, metrics-only telemetry producers.
             state, tier = data.get("state"), data.get("gpuTier")
+            source = data.get("activeSource")
             data = {name: value for name, value in data.items() if name in _TELEMETRY_ALLOWED}
+            if state == "connected" and source in ("drive", "hf"):
+                data["activeSource"] = source
             if isinstance(state, str) and state in ("connecting", "connected", "disconnected", "error"):
                 data["state"] = state
             if isinstance(tier, str) and tier in ("T4", "L4", "A100_40G", "A100_80G", "H100", "G4", "AUTO"):
@@ -100,9 +112,20 @@ class EventHub:
         entry = LogEntry(id=uuid4().hex, timestamp=now_iso(), level=level, source=source, message=sanitize_log(message))
         self._logs.append(entry.model_dump(mode="json"))
         await self.publish("log.entry", entry)
+        if level == "ERROR" and self.history:
+            stage = message.partition(":")[0] if source == "pipeline" else source
+            rows = self.history.remember(entry.timestamp, stage, message)
+            if rows is not None:
+                # Disk persistence must never hold up connectivity or release.
+                try:
+                    await asyncio.wait_for(asyncio.to_thread(self.history.save, rows), timeout=0.25)
+                except (TimeoutError, OSError):
+                    pass
 
     def logs(self, limit: int = 200) -> list[dict[str, Any]]:
         return deepcopy(list(self._logs)[-limit:]) if limit > 0 else []
 
     def clear_log_cache(self) -> None:
         self._logs.clear()
+        if self.history:
+            self.history.clear()

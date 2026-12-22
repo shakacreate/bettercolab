@@ -14,7 +14,8 @@ from typing import Any
 import anyio
 import uvicorn
 import yaml
-from fastapi import FastAPI, Response, WebSocket
+from fastapi import FastAPI, Request, Response, WebSocket
+from fastapi.responses import RedirectResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -23,16 +24,20 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.websockets import WebSocketDisconnect
 
+from bettercolab_backend.local_llm import LocalLLM, Completion, Selection
 from bettercolab_backend.config import ConfigStore, resolve_shared
+from bettercolab_backend.panels import PanelRequest, operate
+from bettercolab_backend.profiles import Profiles, AccountRequest
+from bettercolab_backend.cloud import Cloud, Discovery, Run, CLOUD_MODELS
 from bettercolab_backend.models import (
-    AppConfig, AppConfigPatch, AuthStatus, AuthLogin, ColabConnect, ColabStatus, DeploySelection, DriveConfirm,
-    Gallery, GenerationJob, Health, JobInput, JobList, LogEntries, ModelList, PipelineState,
+    AppConfig, AppConfigPatch, AuthStatus, AuthLogin, ColabConnect, ColabStatus, EasyDeploy, EasySwitch, DriveConfirm, DriveBrowser,
+    WorkflowInput, WorkflowReceipt, GalleryChange, QueueChange, QueueSettings, Gallery, GenerationJob, Health, JobInput, JobList, LogEntries, ModelList, PipelineState,
     VariantSelection, DownloadSelection, VerifyReport, UninstallSelection, UninstallResult, MaintenanceSelection, MaintenanceResult,
 )
 from bettercolab_backend.recipe_manager import RecipeManager, RecipeNotFound
 from bettercolab_backend.ws_hub import EventHub
 
-VERSION = "1.0.0"
+VERSION = "1.4.0"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 _ORIGINS = (
@@ -102,7 +107,11 @@ def create_app(
     if recipes is None:
         selected_catalog = catalog_path if catalog_path is not None else os.environ.get("BETTERCOLAB_CATALOG_PATH") or None
         recipes = RecipeManager(shared, state / "recipes", catalog_path=selected_catalog)
-    hub = hub if hub is not None else EventHub(shared)
+    if hasattr(recipes, "restore_imports"):
+        recipes.restore_imports(getattr(config, "state_dir", state))
+    if hub is None:
+        hub = EventHub(shared)
+        hub.restore_failures(state)
     if runtime is None or auth is None:
         from bettercolab_backend.colab_runtime import make_runtime
 
@@ -197,6 +206,67 @@ def create_app(
         await hub.log("ERROR", "backend", message)
         return JSONResponse(status_code=503, content={"detail": message})
 
+    cloud = Cloud(service)
+    profiles = Profiles()
+    switching_account = False
+
+    def guard_login():
+        if switching_account:
+            raise MaintenanceConflict("正在切换 Google 账号，请稍后再试。")
+
+    @app.post("/api/v1/accounts")
+    async def accounts(payload: AccountRequest):
+        nonlocal switching_account
+        async with profiles.lock:
+            if payload.provider != "google" or payload.action not in ("select", "addGoogle"):
+                return await profiles.process(payload, auth, cloud)
+            switching_account = True
+            try:
+                async with service._operation_lock:
+                    service._guard()
+                    status = await runtime.status()
+                    receipt = service._receipt()
+                    if ((receipt and receipt.is_file()) or (status.state if isinstance(status, ColabStatus) else status["state"]) != "disconnected"
+                            or getattr(service.jobs, "recovery", "") or getattr(auth, "login_pending", False)):
+                        raise MaintenanceConflict("请先核对任务并断开实例，再切换 Google 账号。")
+                    result = await profiles.process(payload, auth, cloud)
+                    service._checks.clear()
+                    await reset_account_metrics(refresh=True)
+                    return result
+            finally:
+                switching_account = False
+
+    @app.post("/api/v1/cloud/unload")
+    async def cloud_unload():
+        await service.cloud_unload()
+        return {"unloaded": True}
+
+    @app.get("/api/v1/cloud/models")
+    async def cloud_models():
+        return {"models": [dict(id=k, **v) for k, v in CLOUD_MODELS.items()]}
+
+    @app.post("/api/v1/cloud/instances")
+    async def cloud_instances(payload: Discovery):
+        return await cloud.discover(payload)
+
+    @app.post("/api/v1/cloud/run")
+    async def cloud_run(payload: Run):
+        return await cloud.run(payload)
+
+    writer = LocalLLM(state / "llm")
+
+    @app.get("/api/v1/local-llm")
+    async def local_models():
+        return writer.catalog()
+
+    @app.post("/api/v1/local-llm/download")
+    async def local_install(payload: Selection):
+        return await writer.install(payload.modelId, config.get().networkProxyUrl)
+
+    @app.post("/api/v1/local-llm/generate")
+    async def local_generate(payload: Completion):
+        return await writer.generate(payload.modelId, payload.prompt)
+
     @app.get("/api/v1/health", response_model=Health, response_model_exclude_none=True)
     async def health():
         flag = getattr(runtime, "cli_ready", False)
@@ -217,6 +287,7 @@ def create_app(
 
     @app.post("/api/v1/auth/login", response_model=AuthStatus, response_model_exclude_none=True)
     async def auth_login(payload: AuthLogin | None = None):
+        guard_login()
         if payload is not None and payload.method != "auto":
             s = await runtime.status()
             if (s.state if isinstance(s, ColabStatus) else s["state"]) != "disconnected":
@@ -224,6 +295,7 @@ def create_app(
         result = await auth.login(payload.method) if payload is not None else await auth.login()
         await reset_account_metrics(refresh=result.authenticated if isinstance(result, AuthStatus)
                                     else result["authenticated"])
+        await _optional_call(service, "resume_observation")
         return result
 
     @app.post("/api/v1/auth/cancel", response_model=AuthStatus, response_model_exclude_none=True)
@@ -232,6 +304,8 @@ def create_app(
 
     @app.post("/api/v1/auth/logout", response_class=Response)
     async def auth_logout():
+        guard_login()
+        await _optional_call(service, "stop_observation")
         current = await runtime.status()
         if (current.state if isinstance(current, ColabStatus) else current["state"]) != "disconnected":
             await runtime.disconnect()
@@ -266,9 +340,34 @@ def create_app(
 
     @app.post("/api/v1/colab/connect", response_model=ColabStatus, response_model_exclude_none=True)
     async def colab_connect(payload: ColabConnect):
+        guard_login()
         if payload.manualDrive:
             return await runtime.connect(payload.gpuTier, payload.highMem, manual_drive=True)
         return await runtime.connect(payload.gpuTier, payload.highMem)
+
+    no_cache = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+    @app.post("/api/v1/colab/drive-browser")
+    async def drive_browser(payload: DriveBrowser):
+        entry = await _optional_call(runtime, "drive_browser", payload.promptId, payload.reopen)
+        if entry is None:
+            return Response(status_code=409, headers=no_cache)
+        return JSONResponse(entry, headers=no_cache)
+
+    @app.get("/api/v1/colab/drive-browser/{ticket}", response_class=Response)
+    async def drive_destination(ticket: str, request: Request):
+        # Pasted top-level browser navigations only. Never disclose Google
+        # credentials to the renderer, WS, logs, fetch clients or external sites.
+        if (request.headers.get("sec-fetch-mode") != "navigate"
+                or request.headers.get("sec-fetch-dest") != "document"
+                or request.headers.get("sec-fetch-site") != "none"
+                or request.headers.get("origin")):
+            return Response(status_code=403, headers=no_cache)
+        target = await _optional_call(runtime, "drive_destination", ticket)
+        if not target:
+            return Response("授权入口已过期，请回到 BetterColab 查看连接状态。",
+                            status_code=410, media_type="text/plain", headers=no_cache)
+        return RedirectResponse(target, status_code=303, headers=no_cache)
 
     @app.post("/api/v1/colab/drive-confirm", status_code=204, response_class=Response)
     async def drive_confirm(payload: DriveConfirm):
@@ -278,6 +377,20 @@ def create_app(
     @app.post("/api/v1/colab/disconnect", response_model=ColabStatus, response_model_exclude_none=True)
     async def colab_disconnect():
         return await runtime.disconnect()
+
+    @app.post("/api/v1/workflows", response_model=WorkflowReceipt)
+    async def import_workflow(payload: WorkflowInput):
+        from .workflow_import import save_import
+        async with service._operation_lock:
+            service._guard()
+            manifest, variant = recipes.variant(payload.modelId, payload.variantId)
+            task, graph = save_import(config.state_dir, manifest, variant, payload.graph)
+            recipes.add_task(payload.modelId, task)
+            if service.engine.current == (payload.modelId, payload.variantId):
+                adapter = service.engine.active()
+                adapter.manifest = recipes.get(payload.modelId)
+                adapter.graphs[task["id"]] = graph
+            return {"taskId": task["id"]}
 
     @app.get("/api/v1/models", response_model=ModelList, response_model_exclude_none=True)
     async def model_list():
@@ -308,13 +421,13 @@ def create_app(
             raise MaintenanceConflict(str(exc)) from None
 
     @app.post("/api/v1/models/{modelId}/switch", response_class=Response, responses={409: {"model": VerifyReport}})
-    async def model_switch(modelId: str, payload: VariantSelection):
-        result = await service.switch(modelId, payload.variantId)
+    async def model_switch(modelId: str, payload: EasySwitch):
+        result = await service.switch(modelId, payload.variantId, **({"source": "hf"} if payload.source == "hf" else {}))
         return _action_response(result, 200)
 
     @app.post("/api/v1/deploy/start", status_code=202, response_class=Response, responses={409: {"model": VerifyReport}})
-    async def deploy_start(payload: DeploySelection):
-        result = await service.start(payload.modelId, payload.variantId)
+    async def deploy_start(payload: EasyDeploy):
+        result = await service.start(payload.modelId, payload.variantId, **({"source": "hf"} if payload.source == "hf" else {}))
         return _action_response(result, 202)
 
     @app.get("/api/v1/deploy/status", response_model=PipelineState, response_model_exclude_none=True)
@@ -323,12 +436,32 @@ def create_app(
 
     @app.get("/api/v1/jobs", response_model=JobList, response_model_exclude_none=True)
     async def job_list():
-        return {"jobs": service.list_jobs()}
+        return {"jobs": service.list_jobs(), "queue": service.jobs.snapshot()}
+
+    @app.patch("/api/v1/queue", response_model=QueueSettings)
+    async def queue_update(payload: QueueChange):
+        return await service.jobs.change(**payload.model_dump(exclude_none=True))
+
+    @app.post("/api/v1/chains/{batchId}/stitch", response_model=Gallery, response_model_exclude_none=True)
+    async def stitch_chain(batchId: str):
+        from .chain import stitch
+        async with service._operation_lock:
+            service._guard()
+            await stitch(service._gallery, service._settings()["localOutputDir"], batchId)
+            return {"items": service.gallery()}
+
+    @app.patch("/api/v1/gallery", response_model=Gallery, response_model_exclude_none=True)
+    async def gallery_update(payload: GalleryChange):
+        async with service._operation_lock:
+            if payload.action == "archive":
+                service._guard()
+            items = service._gallery.change(service._settings()["localOutputDir"], payload.ids, payload.action)
+            return {"items": items}
 
     @app.post("/api/v1/jobs", status_code=202, response_model=GenerationJob, response_model_exclude_none=True)
     async def job_submit(payload: JobInput):
         return await service.submit(
-            payload.modelId, payload.variantId, payload.taskId, payload.params, payload.backupToDrive,
+            **payload.model_dump(exclude_none=True),
         )
 
     @app.post("/api/v1/jobs/{jobId}/cancel", response_class=Response)
@@ -339,6 +472,22 @@ def create_app(
             await hub.log("WARN", "jobs", "Unknown job")
             return Response(status_code=404)
         return Response(status_code=200)
+
+    @app.get("/api/v1/panel")
+    async def panel_status():
+        return service.panel.summary() if service.panel else {}
+
+    @app.post("/api/v1/panel")
+    async def panel_action(payload: PanelRequest):
+        return await operate(service, cloud, payload)
+
+    @app.get("/api/v1/exports")
+    async def exports():
+        return service.exports()
+
+    @app.post("/api/v1/exports/{jobId}/retry")
+    async def redownload(jobId: str):
+        return await service.redownload(jobId)
 
     @app.get("/api/v1/gallery", response_model=Gallery, response_model_exclude_none=True)
     def gallery():
@@ -400,7 +549,16 @@ def _action_response(result: Any, success_code: int) -> Response:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="BetterColab desktop sidecar (loopback only)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--check-storage", action="store_true", help="Probe local export and recovery storage and exit")
     args = parser.parse_args(argv)
+    if args.check_storage:
+        from .gallery_manager import storage_check
+        import json
+        result = storage_check(ConfigStore(Path.home() / ".bettercolab"))
+        print(json.dumps(result))
+        if not result["ok"]:
+            raise SystemExit(1)
+        return
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     uvicorn.run(create_app(), host=HOST, port=args.port, access_log=False)
