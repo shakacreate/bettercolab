@@ -58,7 +58,7 @@ class DriveConfirmation:
         if prompt_id != self.pending_id or self._until <= time.monotonic():
             return None
         return {"ticket": self._ticket, "requested": requested,
-                "remainingSeconds": math.ceil(self._until - time.monotonic())}
+                "remainingSeconds": math.ceil(min(_CONSENT_TIMEOUT, self._until - time.monotonic()))}
 
     def destination(self, ticket: str):
         if self.pending_id and ticket == self._ticket and self._until > time.monotonic():
