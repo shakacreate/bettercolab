@@ -2,9 +2,11 @@
 
 Wire contract: googlecolab/google-colab-cli v0.8.1, commands/ssh.py
 (_build_ws_url, _connect_websocket, proxy_mode). Unlike the CLI, we pin the
-server's Ed25519 host key for the lifetime of this one assigned runtime.
+server's negotiated host key for the lifetime of this one assigned runtime.
 """
 from __future__ import annotations
+
+from . import runtime_tools
 
 import asyncio
 import base64
@@ -12,6 +14,7 @@ import binascii
 from contextlib import suppress
 from dataclasses import dataclass, field
 import logging
+from email.utils import parsedate_to_datetime
 import os
 from pathlib import Path
 import socket
@@ -27,11 +30,11 @@ from websockets.exceptions import (
 from .auth import ProviderError
 from .network import ws_proxy
 
-WS_OPEN_TIMEOUT = 15
+WS_OPEN_TIMEOUT = 30
 KEYSCAN_TIMEOUT = 35
-KEYSCAN_PROCESS_TIMEOUT = 40
+KEYSCAN_PROCESS_TIMEOUT = 45
 SSH_CONNECT_TIMEOUT = 35
-FORWARD_READY_TIMEOUT = 40
+FORWARD_READY_TIMEOUT = 45
 SAFE_KEX_ALGORITHMS = (
     "curve25519-sha256,curve25519-sha256@libssh.org,"
     "ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,"
@@ -63,6 +66,23 @@ _WIRE_LOG = logging.Logger("bettercolab.ssh.wire")
 _WIRE_LOG.disabled = True
 
 
+def retry_seconds(value):
+    with suppress(ValueError, KeyError, TypeError, OverflowError, OSError, AttributeError):
+        value = value.strip()
+        seconds = int(value) if value.isdecimal() else int(
+            parsedate_to_datetime(value).timestamp() - time.time()) + 1
+        if seconds > 0:
+            return min(seconds, 86400)
+    return None
+
+
+class ForwardRateLimited(ProviderError):
+    def __init__(self, seconds):
+        self.seconds = seconds
+        super().__init__(f"Google SSH 限流（HTTP 429），请至少等待 {seconds} 秒再试。"
+                         "未重发启动命令。若暂不使用，请核对实例计费。")
+
+
 class _DirectConnect(connect):
     """Never follow a redirect carrying an assignment's query or SSH key."""
     def process_redirect(self, exc):
@@ -74,6 +94,7 @@ class Trace:
     started: float = field(default_factory=time.monotonic)
     ws: str = "not-opened"
     http: int | None = None
+    retry_after: int | None = None
     frame: str = "none"
     up: int = 0
     down: int = 0
@@ -100,6 +121,11 @@ class Trace:
             self.ws = "proxy-rejected" if isinstance(exc, InvalidProxyStatus) else "rejected"
             n = getattr(exc.response, "status_code", None)
             self.http = n if type(n) is int and 100 <= n <= 599 else None
+            if self.http == 429:
+                # Keep only a bounded delay, never store arbitrary response headers.
+                with suppress(ValueError, KeyError, TypeError, OverflowError, OSError):
+                    value = getattr(exc.response, "headers", {}).get("Retry-After", "").strip()
+                    self.retry_after = retry_seconds(value)
         elif isinstance(exc, TimeoutError):
             self.ws = "timeout"
         elif isinstance(exc, ssl.SSLError):
@@ -193,9 +219,14 @@ class Relay:
                     trace.ws, trace.http, trace.open_ms = "open", 101, trace.elapsed()
 
                     async def upload():
-                        while data := await reader.read(65536):
-                            await ws.send(data)
-                            trace.up += len(data)
+                        try:
+                            while data := await reader.read(65536):
+                                await ws.send(data)
+                                trace.up += len(data)
+                        except (ConnectionResetError, BrokenPipeError):
+                            # Windows loopback peer exit (e.g. ssh.exe rc=255) is local EOF,
+                            # not a remote WebSocket network failure.
+                            return
 
                     async def download():
                         sniff = bytearray()
@@ -217,8 +248,11 @@ class Relay:
                                     sniff_done = True
                                 elif len(sniff) >= _KEX_SNIFF_LIMIT:
                                     sniff_done = True
-                            writer.write(data)
-                            await writer.drain()
+                            try:
+                                writer.write(data)
+                                await writer.drain()
+                            except (ConnectionResetError, BrokenPipeError):
+                                return
                             trace.down += len(data)
 
                     a, b = asyncio.create_task(upload()), asyncio.create_task(download())
@@ -283,32 +317,40 @@ def _parse_kexinit_hostkeys(buf: bytes) -> tuple[str, ...] | None:
         pos = nl + 1
         if line.startswith(b"SSH-"):
             break
-    if pos + 5 > len(buf):
-        return None
-    pkt_len = int.from_bytes(buf[pos : pos + 4], "big")
-    if not 2 <= pkt_len <= 65536 or pos + 4 + pkt_len > len(buf):
-        return None
-    pad_len = buf[pos + 4]
-    if pad_len >= pkt_len:
-        return None
-    payload = buf[pos + 5 : pos + 4 + pkt_len - pad_len]
-    if len(payload) < 17 or payload[0] != 20:
-        return None
-    kex_parsed = _read_ssh_string(payload, 17)
-    if kex_parsed is None:
-        return None
-    hostkey_parsed = _read_ssh_string(payload, kex_parsed[1])
-    if hostkey_parsed is None:
-        return None
-    try:
-        raw_names = hostkey_parsed[0].decode("ascii").split(",")
-    except UnicodeDecodeError:
-        return None
-    allowed: list[str] = []
-    for name in raw_names:
-        if name in _SAFE_HOSTKEY_ALGS and name not in allowed:
-            allowed.append(name)
-    return tuple(allowed)
+    # 兼容 RFC 4253 允许在 KEXINIT 之前出现的 SSH_MSG_IGNORE(2)/SSH_MSG_DEBUG(4)
+    for _ in range(8):
+        if pos + 5 > len(buf):
+            return None
+        pkt_len = int.from_bytes(buf[pos : pos + 4], "big")
+        if not 2 <= pkt_len <= 65536 or pos + 4 + pkt_len > len(buf):
+            return None
+        pad_len = buf[pos + 4]
+        if pad_len >= pkt_len:
+            return None
+        payload = buf[pos + 5 : pos + 4 + pkt_len - pad_len]
+        pos += 4 + pkt_len
+        if not payload:
+            return None
+        if payload[0] in (2, 4):
+            continue
+        if len(payload) < 17 or payload[0] != 20:
+            return None
+        kex_parsed = _read_ssh_string(payload, 17)
+        if kex_parsed is None:
+            return None
+        hostkey_parsed = _read_ssh_string(payload, kex_parsed[1])
+        if hostkey_parsed is None:
+            return None
+        try:
+            raw_names = hostkey_parsed[0].decode("ascii").split(",")
+        except UnicodeDecodeError:
+            return None
+        allowed: list[str] = []
+        for name in raw_names:
+            if name in _SAFE_HOSTKEY_ALGS and name not in allowed:
+                allowed.append(name)
+        return tuple(allowed)
+    return None
 
 
 def _valid_host_key_entry(algo_bytes: bytes, blob_b64: bytes, scan_type: str = "any") -> tuple[str, str] | None:
@@ -349,26 +391,58 @@ def _valid_host_key_entry(algo_bytes: bytes, blob_b64: bytes, scan_type: str = "
     return None
 
 
-def host_key_entries(
+def _quote_ssh_option_path(path: Path) -> str:
+    """格式化 OpenSSH 配置路径，统一正斜杠并转义 % 防止令牌展开。"""
+    posix = path.as_posix()
+    if not posix or '"' in posix or any(ord(ch) < 32 or ord(ch) == 127 for ch in posix):
+        raise ProviderError("SSH 主机密钥文件路径无效。")
+    return posix.replace("%", "%%")
+
+
+def _inspect_host_key_content(
     content: bytes, expected_hosts: set[bytes] | int, *, scan_type: str = "any"
-) -> set[tuple[str, str]]:
-    """Only actual validated SSH host key blobs attributed to this exact scanned peer."""
+) -> tuple[set[tuple[str, str]], str]:
+    """严格解析探测文件内容，并返回脱敏状态枚举（不输出密钥或主机文本）。"""
     entries: set[tuple[str, str]] = set()
     allowed_hosts = (
         {f"[127.0.0.1]:{expected_hosts}".encode("ascii")}
         if isinstance(expected_hosts, int)
-        else set(expected_hosts)
+        else {host.lower() for host in expected_hosts}
     )
+    saw_nonempty = False
+    saw_alias_mismatch = False
     for line in content.splitlines():
         line = line.strip()
         if not line or line.startswith(b"#"):
             continue
+        saw_nonempty = True
         parts = line.split()
-        if len(parts) != 3 or parts[0] not in allowed_hosts:
+        if len(parts) < 3 or parts[0].startswith(b"@"):
             continue
         item = _valid_host_key_entry(parts[1], parts[2], scan_type)
-        if item is not None:
-            entries.add(item)
+        if item is None:
+            continue
+        # OpenSSH 写入 known_hosts 时会将 HostKeyAlias 强制转为小写。
+        if parts[0].lower() not in allowed_hosts:
+            saw_alias_mismatch = True
+            continue
+        entries.add(item)
+    if len(entries) == 1:
+        return entries, "ok"
+    if len(entries) > 1:
+        return entries, "multiple"
+    if not saw_nonempty:
+        return entries, "empty"
+    if saw_alias_mismatch:
+        return entries, "alias-mismatch"
+    return entries, "parse-rejected"
+
+
+def host_key_entries(
+    content: bytes, expected_hosts: set[bytes] | int, *, scan_type: str = "any"
+) -> set[tuple[str, str]]:
+    """Only actual validated SSH host key blobs attributed to this exact scanned peer."""
+    entries, _ = _inspect_host_key_content(content, expected_hosts, scan_type=scan_type)
     return entries
 
 
@@ -395,80 +469,148 @@ def stderr_kind(stderr):
     # render it; match known patterns only. No retry/downgrade based on it.
     data = (stderr or b"")[:16384].lower()
     for key, marks in (
+        ("host-key-conflict", (b"remote host identification has changed",
+                               b"host key verification failed",
+                               b"offending ")),
+        ("probe-write-failed", (b"failed to add the host to the list of known hosts",
+                                b"could not create directory")),
+        ("config-error", (b"bad configuration option", b"command-line line", b"missing argument")),
         ("negotiation", (b"no matching", b"no match", b"unsupported", b"key type mismatch",
-                         b"key exchange", b"no hostkey alg", b"unable to negotiate")),
+                         b"key exchange", b"no hostkey alg", b"unable to negotiate",
+                         b"invalid signature", b"signature verification failed")),
         ("timeout", (b"timed out", b"timeout")),
         ("refused", (b"connection refused",)),
-        ("closed", (b"connection closed", b"connection reset")),
+        ("closed", (b"connection closed", b"connection reset",
+                    b"kex_exchange_identification", b"broken pipe")),
+        ("auth-none-rejected", (b"permission denied", b"no more authentication methods")),
     ):
         if any(m in data for m in marks):
             return key
     return "other" if data.strip() else "none"
 
 
+def _verify_probe_writable(probe_path: Path) -> None:
+    """在发起远程 SSH 握手前先验证探测文件路径可创建与清理，避免写入失败被掩盖。"""
+    probe_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    probe_path.unlink(missing_ok=True)
+    with probe_path.open("xb"):
+        pass
+    probe_path.unlink(missing_ok=True)
+
+
 async def pin_host_key(relay, *, alias: str, probe_path: Path):
-    """通过本机 ssh.exe + 显式安全 KexAlgorithms 首次固定主机密钥，规避 Win32-OpenSSH 9.5p2 ssh-keyscan Bug。"""
+    """通过本机或随包 ssh.exe + 显式安全 KexAlgorithms 首次固定主机密钥，规避 Win32-OpenSSH 9.5p2 ssh-keyscan Bug。"""
     port = relay.sockets[0].getsockname()[1]
     trace = relay.trace
     proc = None
-    result, rc, stderr, entries = "launch-error", None, b"", set()
-    expected_hosts = {alias.encode("ascii"), f"[{alias}]:{port}".encode("ascii")}
-    probe_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    probe_path.unlink(missing_ok=True)
-    args = [
-        "ssh", "-F", "none", "-T", "-p", str(port),
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "HashKnownHosts=no",
-        "-o", "IdentitiesOnly=yes",
-        "-o", "BatchMode=yes",
-        "-o", "PreferredAuthentications=none",
-        "-o", f"ConnectTimeout={KEYSCAN_TIMEOUT}",
-        "-o", f"KexAlgorithms={SAFE_KEX_ALGORITHMS}",
-        "-o", f"HostKeyAlgorithms={PIN_HOST_KEY_ALGORITHMS}",
-        "-o", f"HostKeyAlias={alias}",
-        "-o", f'UserKnownHostsFile="{probe_path.as_posix()}"',
-        "-o", f'GlobalKnownHostsFile="{os.devnull}"',
-        "root@127.0.0.1", "exit 0",
-    ]
+    result, probe_state, rc, stderr, entries = "launch-error", "missing", None, b"", set()
+    normalized_alias = alias.lower()
+    expected_hosts = {normalized_alias.encode("ascii"), f"[{normalized_alias}]:{port}".encode("ascii")}
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *args,
-            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            **({"creationflags": 0x08000000} if os.name == "nt" else {}),
-        )
         try:
-            _, stderr = await asyncio.wait_for(proc.communicate(), KEYSCAN_PROCESS_TIMEOUT)
-            rc = proc.returncode
-            content = probe_path.read_bytes() if probe_path.is_file() else b""
-            entries = host_key_entries(content, expected_hosts, scan_type="any")
-            if len(entries) == 1:
-                result = "ok" if trace.down > 0 else "unconfirmed-relay"
-            elif len(entries) > 1:
-                result = "multiple-keys"
-            elif rc not in (0, 255):
-                result = "exit-error"
-            else:
-                result = "no-key"
-        except TimeoutError:
-            result = "timeout"
-    except OSError:
-        result = "launch-error"
+            _verify_probe_writable(probe_path)
+        except OSError:
+            result, probe_state = "probe-unwritable", "unwritable"
+        else:
+            quoted_probe = _quote_ssh_option_path(probe_path)
+            args = [
+                runtime_tools.required("ssh"), "-F", "none", "-T", "-p", str(port),
+                "-o", "StrictHostKeyChecking=accept-new",
+                "-o", "HashKnownHosts=no",
+                "-o", "CheckHostIP=no",
+                "-o", "ControlMaster=no",
+                "-o", "ControlPath=none",
+                "-o", "IdentitiesOnly=yes",
+                "-o", "BatchMode=yes",
+                "-o", "PreferredAuthentications=none",
+                "-o", f"ConnectTimeout={KEYSCAN_TIMEOUT}",
+                "-o", f"KexAlgorithms={SAFE_KEX_ALGORITHMS}",
+                "-o", f"HostKeyAlgorithms={PIN_HOST_KEY_ALGORITHMS}",
+                "-o", f"HostKeyAlias={normalized_alias}",
+                "-o", f'UserKnownHostsFile="{quoted_probe}"',
+                "-o", "GlobalKnownHostsFile=none",
+                "root@127.0.0.1", "exit 0",
+            ]
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *args,
+                    stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    **({"creationflags": 0x08000000} if os.name == "nt" else {}),
+                )
+                try:
+                    _, stderr = await asyncio.wait_for(proc.communicate(), KEYSCAN_PROCESS_TIMEOUT)
+                    rc = proc.returncode
+                    if probe_path.is_file():
+                        try:
+                            content = probe_path.read_bytes()
+                        except OSError:
+                            content = b""
+                            probe_state = "unreadable"
+                        else:
+                            entries, probe_state = _inspect_host_key_content(content, expected_hosts, scan_type="any")
+                    else:
+                        probe_state = "missing"
+                    sk = stderr_kind(stderr)
+                    if len(entries) == 1:
+                        result = "ok" if trace.down > 0 else "unconfirmed-relay"
+                    elif len(entries) > 1:
+                        result = "multiple-keys"
+                    elif trace.http == 429:
+                        result = "rate-limited"
+                    elif sk == "host-key-conflict":
+                        result = "host-key-conflict"
+                    elif sk == "probe-write-failed":
+                        result = "probe-write-failed"
+                    elif probe_state == "unreadable":
+                        result = "probe-unreadable"
+                    elif sk == "config-error":
+                        result = "config-error"
+                    elif sk == "negotiation":
+                        result = "negotiation-failed"
+                    elif probe_state in ("alias-mismatch", "parse-rejected"):
+                        result = "parse-failed"
+                    elif (trace.ws in {"rejected", "proxy-rejected", "timeout", "tls", "dns",
+                                       "proxy-or-config", "network", "closed"}
+                          or sk in {"timeout", "refused", "closed"}):
+                        result = "network-error"
+                    elif rc not in (0, 255):
+                        result = "exit-error"
+                    else:
+                        result = "no-key"
+                except TimeoutError:
+                    result = "timeout"
+            except OSError:
+                result = "launch-error"
     finally:
         if proc is not None and proc.returncode is None:
             with suppress(ProcessLookupError):
                 proc.kill()
             await proc.wait()
-        probe_path.unlink(missing_ok=True)
+        with suppress(OSError):
+            probe_path.unlink(missing_ok=True)
         relay.close()
         await relay.wait_closed()
-    summary = (f"{trace.summary()} pin={result} rc={rc if type(rc) is int else '-'} "
+    summary = (f"{trace.summary()} pin={result} probe={probe_state} rc={rc if type(rc) is int else '-'} "
                f"keys={len(entries)} stderr={stderr_kind(stderr)}")
     if result != "ok":
-        label = {"launch-error": "无法运行本机 OpenSSH 客户端。", "timeout": "OpenSSH 主机密钥确认超时。",
-                 "exit-error": "OpenSSH 主机密钥确认进程未能正常完成。", "no-key": "未收到有效的主机密钥。",
-                 "unconfirmed-relay": "未通过 Google SSH 通道确认主机密钥。",
-                 "multiple-keys": "收到多把不同的主机密钥，已拒绝连接。"}[result]
+        label = {
+            "launch-error": "无法运行本机 OpenSSH 客户端。",
+            "probe-unwritable": "无法在本地 SSH 目录创建主机密钥探测文件，请检查目录写入权限。",
+            "probe-write-failed": "OpenSSH 未能写入本地主机密钥探测文件，请检查目录权限或安全软件拦截。",
+            "probe-unreadable": "无法读取本地主机密钥探测文件，请检查目录权限。",
+            "config-error": "OpenSSH 客户端拒绝了主机密钥探测参数。",
+            "host-key-conflict": "远端主机身份密钥发生冲突，已拒绝连接。",
+            "rate-limited": "Google SSH 握手触发限流（HTTP 429）。",
+            "negotiation-failed": "OpenSSH 与远端实例未能协商兼容的密钥交换或主机密钥算法。",
+            "parse-failed": "已生成主机密钥探测文件，但记录的别名或密钥格式未通过严格校验。",
+            "network-error": "SSH 主机密钥确认期间通道中断或握手未完成。",
+            "timeout": "OpenSSH 主机密钥确认超时。",
+            "exit-error": "OpenSSH 主机密钥确认进程未能正常完成。",
+            "no-key": "未收到有效的主机密钥。",
+            "unconfirmed-relay": "未通过 Google SSH 通道确认主机密钥。",
+            "multiple-keys": "收到多把不同的主机密钥，已拒绝连接。",
+        }[result]
         raise ProviderError(f"{label}{trace.hint()} [{summary}]")
     key_algo, key_b64 = entries.pop()
     host_key_algos = _ssh_host_key_algorithms(key_algo, trace.peer_hostkeys)
@@ -479,5 +621,4 @@ async def scan_host_key(relay, *, alias: str = "bettercolab-scan", probe_path: P
     import tempfile
     del make_relay  # 显式限定 KEX 算法后单次连接即可完成协商，不再需要重复建链扫描。
     target = probe_path or Path(tempfile.gettempdir()) / f".probe-{alias}-{os.getpid()}.known_hosts"
-    return await pin_host_key(relay, alias=alias, probe_path=target)
     return await pin_host_key(relay, alias=alias, probe_path=target)

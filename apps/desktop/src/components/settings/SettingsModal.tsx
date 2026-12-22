@@ -9,7 +9,7 @@ import { useApp } from '../../store/AppContext';
 
 export const SettingsModal: React.FC = () => {
   const {
-    settingsOpen,
+    settingsOpen, extraDrive, setExtraDrive, cloudBusy,
     setSettingsOpen,
     backendMode,
     setBackendMode,
@@ -36,7 +36,7 @@ export const SettingsModal: React.FC = () => {
       return;
     }
     const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('exit_application');
+    try { await invoke('exit_application'); } catch (err) { setExitMsg(String(err)); }
   };
 
   if (!settingsOpen) return null;
@@ -150,6 +150,27 @@ export const SettingsModal: React.FC = () => {
             )}
           </div>
 
+          <details className="rounded-xl border p-4 bg-[var(--bg-surface)]">
+            <summary className="font-semibold cursor-pointer">高级 · 其他云盘</summary>
+            <fieldset disabled={cloudBusy} className="mt-3 space-y-3 text-sm">
+              <p className="text-[var(--text-muted)]">仅供语言模型读取远端 GGUF 权重。先在云机配置 rclone，再在对话页选择已配置的云盘。成品仍按原设置保存。</p>
+              <label className="grid gap-1">其他云盘
+                <select aria-label="其他云盘" className="border p-2" value={extraDrive.kind}
+                  onChange={e=>setExtraDrive({kind:e.target.value,alias:''})}>
+                  <option value="">关闭（默认）</option>
+                  <option value="onedrive">OneDrive</option>
+                  <option value="s3">S3 / R2</option>
+                  <option value="drive">Google Drive · rclone</option>
+                </select>
+              </label>
+              {extraDrive.kind && <label className="grid gap-1">{extraDrive.kind==='s3'?'别名和桶名':'远端别名'}
+                <input aria-label="远端别名" className={'border p-2 '+(privacyBlur?'privacy-blur':'')} autoComplete="off" value={extraDrive.alias} maxLength={100}
+                  placeholder={extraDrive.kind==='s3'?'s3prod:my-bucket':'mydrive'}
+                  onChange={e=>setExtraDrive({...extraDrive,alias:e.target.value})}/>
+                <span className="text-xs text-[var(--text-muted)]">别名仅本次运行有效。请勿输入密钥。</span>
+              </label>}
+            </fieldset>
+          </details>
           <NetworkProxyField />
           {/* 路径与备份 */}
           <div className="flex flex-col gap-3">
@@ -178,6 +199,15 @@ export const SettingsModal: React.FC = () => {
                 style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-default)' }}
               />
             </label>
+            <label className="flex gap-3 items-start rounded-xl border p-3 text-sm">
+              <input type="checkbox" checked={!!config.cacheWeightsOnSsd}
+                onChange={e=>updateConfig({cacheWeightsOnSsd:e.target.checked})} />
+              <span>将 ComfyUI 权重缓存到实例 SSD
+                <span className="block text-xs mt-1 text-[var(--text-muted)]">
+                  下次部署生效。首次复制需额外时间，缓存随实例释放。预留 18 GiB，空间不足时直接读取 Drive。
+                </span>
+              </span>
+            </label>
 
             <label
               className="rounded-2xl border p-3.5 flex items-center justify-between cursor-pointer"
@@ -188,7 +218,7 @@ export const SettingsModal: React.FC = () => {
                   生成成品同时在 Google Drive 留一份备份
                 </div>
                 <div className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
-                  默认自动回传本地电脑，此开关仅控制是否额外复制一份到云盘
+                  先备份到「我的云端硬盘 / BetterColab / outputs」，再回传到本机
                 </div>
               </div>
               <input
@@ -280,9 +310,9 @@ export const SettingsModal: React.FC = () => {
                 className="rounded-xl border px-3 py-2 text-[14px]"
                 style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
               >
-                <option value={15}>15 分钟</option>
-                <option value={30}>30 分钟</option>
-                <option value={60}>60 分钟</option>
+                {![5, 10, 20, 30].includes(config.idleTimeoutMinutes) &&
+                  <option value={config.idleTimeoutMinutes} disabled>{config.idleTimeoutMinutes} 分钟（原设置）</option>}
+                {[5, 10, 20, 30].map(n => <option key={n} value={n}>{n} 分钟</option>)}
               </select>
             </div>
 

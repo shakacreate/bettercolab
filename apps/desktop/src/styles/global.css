@@ -62,3 +62,91 @@
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
 }
+
+/* Desktop shell */
+body, #root {font-family:Inter,"Segoe UI Variable Text","Microsoft YaHei UI",system-ui,sans-serif; font-size:14px}
+button, input, select, textarea {transition:background-color .14s,border-color .14s,box-shadow .14s}
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline:2px solid var(--accent);outline-offset:2px;
+}
+button:not(:disabled):hover {filter:brightness(1.09)}
+button.rounded-full, label.rounded-full, [role="dialog"] button, .bc-modes button {border-radius:8px}
+#root :is(.rounded-3xl,.rounded-2xl,.rounded-\[24px\]) {border-radius:13px}
+#root :is(input,textarea,select):not([type=checkbox],[type=range],[type=radio],[type=file]) {border-radius:8px;background-color:var(--field)!important;border-color:var(--border-strong);color:var(--text-primary)}
+#root textarea::placeholder,#root input::placeholder {color:var(--text-muted);opacity:.8}
+#root :is(input[type=checkbox],input[type=range]) {accent-color:var(--accent)}
+#root button.text-white {color:#fff}
+[data-theme=dark] #root .text-slate-500, [data-theme=dark] #root .text-gray-500 {color:var(--text-muted)}
+[data-theme=dark] #root .bg-white {background-color:var(--bg-surface)}
+.bc-rail {width:238px;flex-shrink:0;flex-direction:column;background:var(--rail);border-right:1px solid var(--border-default);overflow:auto;scrollbar-width:thin}
+.bc-brand {height:60px;display:flex;align-items:center;gap:10px;padding:0 18px;flex-shrink:0}
+.bc-brand strong {font-size:17px;font-weight:650;letter-spacing:-.5px}
+.bc-brand span {font:11px ui-monospace,monospace;color:var(--text-muted);margin-left:auto}
+.bc-eyebrow {font-weight:500;font-size:12px;color:var(--text-muted);display:flex;align-items:center;justify-content:space-between;margin:0 10px 9px}
+.bc-eyebrow span {font-size:11px}
+.bc-rail nav {padding:17px 12px 20px}
+.bc-rail nav button {display:flex;align-items:center;gap:11px;color:var(--text-secondary);font-weight:500;padding:0 12px;width:100%;height:39px;border-radius:8px;margin-top:3px}
+.bc-rail nav button:hover {background:var(--bg-subtle)}
+.bc-rail nav button[aria-current] {background:var(--accent-soft);color:var(--accent-on-soft);font-weight:600}
+.bc-rail nav small {margin-left:auto;font-size:11px}
+.bc-machine {padding:17px 12px 12px;border-top:1px solid var(--border-default);margin-top:auto}
+.bc-machine>div {padding:13px;gap:12px}
+.bc-machine button {border-radius:8px!important;font-size:13px;padding:9px 10px}
+.bc-machine span.tabular-nums {font-size:12px}
+.bc-machine button span {font-size:12px}
+.bc-rail footer {padding:12px 14px;border-top:1px solid var(--border-default)}
+.bc-rail footer>div {border:0;background:transparent!important;padding:0 4px;gap:6px}
+.bc-rail footer button {font-size:13px;padding:7px 10px}
+.bc-top {background:var(--rail)!important;padding:0 24px}
+.bc-top>div:last-child button {min-height:34px;font-size:13px;border-radius:7px}
+.bc-top>div:last-child button:not(:first-child) {width:34px;display:grid;place-items:center;border:0;padding:0;background:transparent!important}
+.bc-top>div:last-child button:not(:first-child):hover {background:var(--bg-subtle)!important}
+.bc-top>div:last-child button:not(:first-child) span {display:none}
+.bc-top>div:first-child>div:first-child>button {padding:7px 12px;background:var(--bg-surface)!important}
+.bc-top>div:first-child>div:nth-child(2) {padding:3px;border-radius:9px;scrollbar-width:thin}
+.bc-top>div:first-child>div:nth-child(2) button {font-size:13px;padding:5px 11px}
+.bc-chooser {max-width:calc(100vw - 290px)}
+.bc-chooser button {border-radius:8px}
+.bc-modes>div:first-child>div {padding:3px;border-radius:9px;background:var(--bg-subtle)!important}
+.bc-modes>div:first-child button {padding:6px 16px;font-size:13px;border-radius:6px;color:var(--text-muted)}
+.bc-modes>div:first-child button[aria-pressed=true] {background:var(--bg-surface)!important;color:var(--text-primary)!important;box-shadow:0 1px 4px #0002}
+.bc-modes>div:first-child>span {font-size:12px}
+.bc-intro {gap:12px}
+.bc-intro h1 {font-size:21px;letter-spacing:-.4px}
+.bc-intro h1+span {font-size:12px;padding:3px 9px;border-radius:6px;font-weight:500}
+.bc-tools :is(button,label) {border-radius:7px;font-size:13px;padding:7px 11px}
+.bc-studio {gap:18px}
+.bc-studio .bc-edit,.bc-preview>div:first-child {padding:20px;min-width:0}
+.bc-studio .bc-edit {gap:17px}
+.bc-edit>div:first-child, .bc-preview>div:first-child>div:first-child {border-bottom:1px solid var(--border-default);padding-bottom:14px}
+.bc-edit>div:first-child>div,.bc-preview>div:first-child>div:first-child>div {font-size:16px}
+.bc-preview>div:first-child {min-height:0}
+.bc-preview>div:first-child>div:first-child>button {font-size:12px;padding:4px 9px}
+.bc-empty {background-image:radial-gradient(ellipse at 50% 42%,#6063e51a,transparent 65%),radial-gradient(#8989ad29 .9px,transparent 1px);background-size:100% 100%,16px 16px}
+.bc-empty p {max-width:270px!important;font-size:13px}
+.bc-art {filter:drop-shadow(0 12px 22px #5658fe20)}
+.bc-edit textarea {font-size:14px;line-height:1.7}
+.bc-edit label,.bc-edit button {font-size:13px}
+.bc-edit .font-bold {font-weight:600}
+#root main {scrollbar-color:var(--border-strong) transparent}
+@media(min-width:1100px) {
+ .bc-studio {grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}
+ .bc-preview {position:sticky;top:0;min-width:0}
+ .bc-preview>div:first-child>div:nth-child(2) {min-height:clamp(310px,40vh,470px)}
+ .bc-tools button:has(svg.lucide-cpu) {display:none}
+}
+@media(min-width:768px) and (max-width:1250px) {
+ .bc-rail {width:218px}
+ .bc-top {padding:0 16px;gap:8px}
+ .bc-top>div:first-child>div:nth-child(2) button {padding:5px 7px}
+ .bc-machine {padding:12px 8px}
+ .bc-machine>div {padding:10px}
+ #root main {padding:18px}
+}
+@media(max-width:767px) {
+ .bc-tools {gap:6px}
+ .bc-tools :is(button,label){font-size:12px;padding:7px}
+ .bc-intro h1 {font-size:19px}
+ .bc-studio .bc-edit,.bc-preview>div:first-child {padding:15px}
+ .bc-empty {min-height:300px}
+}

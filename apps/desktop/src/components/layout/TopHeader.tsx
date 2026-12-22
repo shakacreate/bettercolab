@@ -1,3 +1,5 @@
+import { MessageSquare as LanguageIcon } from 'lucide-react';
+import { LanguageChoices } from '../CloudWriter';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -8,7 +10,7 @@ import {
   Film,
   HelpCircle,
   Image as ImageIcon,
-  Lock,
+  Moon, Sun,
   Settings,
   ShieldAlert,
   Volume2
@@ -42,7 +44,18 @@ export const TopHeader: React.FC = () => {
     setSettingsOpen,
     navPage
   } = useApp();
+  const {language,professional,cloudBusy} = useApp();
 
+  const [dark, setDark] = useState(()=>localStorage.getItem('bc.appearance')!=='light');
+  useEffect(()=>{
+    document.documentElement.dataset.theme=dark?'dark':'light';
+    localStorage.setItem('bc.appearance',dark?'dark':'light');
+  },[dark]);
+  useEffect(()=>{
+    const flip=()=>setDark(value=>!value);
+    window.addEventListener('bc-theme',flip);
+    return ()=>window.removeEventListener('bc-theme',flip);
+  },[]);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -60,7 +73,7 @@ export const TopHeader: React.FC = () => {
 
   return (
     <header
-      className="hidden md:flex h-[66px] shrink-0 border-b px-6 items-center justify-between gap-4"
+      className="bc-top hidden md:flex h-[60px] shrink-0 border-b px-6 items-center justify-between gap-4"
       style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
     >
       {/* 左侧：一键模型切换器 + 动态任务分段 Tab */}
@@ -68,7 +81,7 @@ export const TopHeader: React.FC = () => {
         <div className="relative" ref={menuRef}>
           <button
             type="button"
-            disabled={switchingModel}
+            disabled={switchingModel || cloudBusy}
             onClick={() => setMenuOpen((o) => !o)}
             className="inline-flex items-center gap-2.5 rounded-full border px-4 py-2 text-[14px] font-semibold transition-colors shadow-[var(--shadow-xs)] whitespace-nowrap shrink-0"
             style={{
@@ -78,38 +91,39 @@ export const TopHeader: React.FC = () => {
             }}
           >
             <span style={{ color: 'var(--accent)' }}>
-              <ModalityIcon modality={activeModel.modality} />
+              {language ? <LanguageIcon className="w-4 h-4"/> : <ModalityIcon modality={activeModel.modality} />}
             </span>
-            <span className="whitespace-nowrap">{switchingModel ? '正在卸载显存并切换...' : activeModel.name}</span>
+            <span className="whitespace-nowrap">{switchingModel ? '正在卸载显存并切换...' : language || activeModel.name}</span>
             <span
               className="rounded-md px-2 py-0.5 text-[13px] font-semibold"
               style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
             >
-              {activeVariant.quantization}
+              {language ? 'GGUF' : activeVariant.quantization}
             </span>
             <ChevronDown className="w-4 h-4 ml-0.5" style={{ color: 'var(--text-muted)' }} />
           </button>
 
           {menuOpen && (
             <div
-              className="absolute left-0 mt-2 w-[430px] rounded-2xl border p-2 z-40 shadow-[var(--shadow-md)]"
+              className="bc-chooser absolute left-0 mt-2 w-[430px] rounded-2xl border p-2 z-40 shadow-[var(--shadow-md)]"
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
             >
               <div className="px-3 py-2 flex items-center justify-between">
                 <span className="text-[13px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  一键热切换模型（自动卸载旧显存）
+                  切换模型
                 </span>
                 <span className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
-                  未校验权重自动拦截
+                  语言模型按需加载
                 </span>
               </div>
 
               <div className="flex flex-col gap-1 max-h-[380px] overflow-y-auto">
-                {models.map((m) =>
+                <LanguageChoices close={()=>setMenuOpen(false)} />
+              {models.map((m) =>
                   m.variants.map((v) => {
                     const report = verifyMap[m.id]?.[v.id];
                     const compat = getCompatibility(v.minVramGb, currentGpu);
-                    const isCurrent = m.id === activeModel.id && v.id === activeVariant.id;
+                    const isCurrent = !language && m.id === activeModel.id && v.id === activeVariant.id;
                     return (
                       <button
                         key={`${m.id}-${v.id}`}
@@ -154,7 +168,11 @@ export const TopHeader: React.FC = () => {
                           </div>
                         </div>
 
-                        {report?.passed ? (
+                        {!report ? (
+                          <span className="shrink-0 text-[13px] text-slate-500" title="仅在 Drive 挂载后核验权重，未检查不代表文件丢失">
+                            {colab.state === 'connected' ? '待校验' : '待挂载核验'}
+                          </span>
+                        ) : report.passed ? (
                           <span
                             className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] font-semibold shrink-0"
                             style={{ backgroundColor: 'var(--ok-soft)', color: 'var(--ok)' }}
@@ -169,7 +187,7 @@ export const TopHeader: React.FC = () => {
                           >
                             <ShieldAlert className="w-3.5 h-3.5" />
                             <span>
-                              {report?.verifiedCount ?? 0}/{report?.totalCount ?? v.files.length} 缺文件
+                              {report.totalCount - report.verifiedCount}/{report.totalCount} 未通过
                             </span>
                           </span>
                         )}
@@ -183,7 +201,7 @@ export const TopHeader: React.FC = () => {
         </div>
 
         {/* 在工作台页面展示当前模型的动态任务切换 Tab */}
-        {navPage === 'studio' && (
+        {navPage === 'studio' && !professional && !language && (
           <div
             className="hidden lg:flex items-center gap-1 rounded-xl p-1 border overflow-x-auto max-w-full"
             style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-default)' }}
@@ -226,22 +244,13 @@ export const TopHeader: React.FC = () => {
           <span>{GPU_TIER_SPECS[currentGpu].shortName} · 换卡</span>
         </button>
 
-        <div
-          className="hidden 2xl:inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium whitespace-nowrap shrink-0"
-          style={{
-            backgroundColor: 'var(--ok-soft)',
-            borderColor: 'var(--ok-border)',
-            color: 'var(--ok)'
-          }}
-          title={activeModel.recipeStatus === 'verified_for_gpu' ? `引擎版本：${activeModel.pinnedEnv.engineCommit}` : '模板尚未通过真实 GPU 验证'}
-        >
-          <Lock className="w-3.5 h-3.5" />
-          <span>{activeModel.recipeStatus === 'verified_for_gpu' ? `配方已锁定 ${activeModel.recipeVersion}` : '模板 · GPU 未验证'}</span>
-        </div>
+        <button type="button" className="bc-icon" aria-label="切换主题" title={dark?'浅色界面':'深色界面'} onClick={()=>setDark(!dark)}>
+          {dark?<Sun size={17}/>:<Moon size={17}/>}
+        </button>
 
         <button
           type="button"
-          onClick={() => setPrivacyBlur(!privacyBlur)}
+          onClick={() => setPrivacyBlur(!privacyBlur)} aria-label="录屏打码"
           title={privacyBlur ? '关闭录屏/截图马赛克保护' : '开启录屏/截图马赛克保护'}
           className="inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0"
           style={{
@@ -256,7 +265,7 @@ export const TopHeader: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setOnboardingOpen(true)}
+          onClick={() => setOnboardingOpen(true)} aria-label="新手引导" title="新手引导"
           className="inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-[14px] font-medium transition-colors hover:bg-[var(--bg-subtle)] whitespace-nowrap shrink-0"
           style={{ borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
         >
@@ -266,7 +275,7 @@ export const TopHeader: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => setSettingsOpen(true)} aria-label="设置" title="设置"
           className="inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-[14px] font-medium transition-colors hover:bg-[var(--bg-subtle)] whitespace-nowrap shrink-0"
           style={{ borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
         >

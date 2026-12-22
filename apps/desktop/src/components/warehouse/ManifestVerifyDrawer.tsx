@@ -48,7 +48,7 @@ export const ManifestVerifyDrawer: React.FC = () => {
     startDeploy,
     autoConnectAndPrepare,
     preparingEnv,
-    downloadProgress,
+    toast, dismissToast, downloadProgress,
     colab,
     config,
     privacyBlur,
@@ -116,7 +116,7 @@ export const ManifestVerifyDrawer: React.FC = () => {
               <span className="text-[19px] font-bold" style={{ color: 'var(--text-primary)' }}>
                 {model.name} · {variant.quantization}
               </span>
-              {isVerifyingThis ? (
+              {isDownloadingThis ? <span className="text-sm text-[var(--accent)]">正在下载</span> : isVerifyingThis ? (
                 <span
                   className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[13px] font-semibold"
                   style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
@@ -140,7 +140,7 @@ export const ManifestVerifyDrawer: React.FC = () => {
                   ) : (
                     <>
                       <ShieldAlert className="w-3.5 h-3.5" />
-                      <span>{report.verifiedCount}/{report.totalCount} 待补齐</span>
+                      <span>{report.totalCount - report.verifiedCount}/{report.totalCount} 待补齐</span>
                     </>
                   )}
                 </span>
@@ -189,6 +189,8 @@ export const ManifestVerifyDrawer: React.FC = () => {
                 </p>
               </div>
             </div>
+          ) : isDownloadingThis ? (
+            <p role="status" className="text-sm">只补齐未通过的文件，完成后自动复核。已校验文件会跳过。</p>
           ) : !report ? (
             <div
               className="rounded-2xl border p-4 flex items-start gap-3"
@@ -251,8 +253,8 @@ export const ManifestVerifyDrawer: React.FC = () => {
               className="rounded-2xl border p-4 flex flex-col gap-2"
               style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-border)' }}
             >
-              <div className="flex items-center justify-between text-[14px] font-semibold">
-                <span style={{ color: 'var(--accent)' }}>
+              <div className="flex flex-wrap gap-2 items-center justify-between text-[14px] font-semibold">
+                <span className="min-w-0 break-all" style={{ color: 'var(--accent)' }}>
                   云端直下到 Drive：{downloadProgress.currentFile}
                 </span>
                 <span className="tabular-nums" style={{ color: 'var(--text-primary)' }}>
@@ -303,7 +305,7 @@ export const ManifestVerifyDrawer: React.FC = () => {
               {isConnected && (
                 <button
                   type="button"
-                  disabled={isVerifyingThis}
+                  disabled={isVerifyingThis||!!isDownloadingThis}
                   onClick={() => void verifyVariant(model.id, variant.id)}
                   className="inline-flex items-center gap-1.5 text-[13px] font-semibold hover:underline disabled:opacity-50"
                   style={{ color: 'var(--accent)' }}
@@ -315,8 +317,9 @@ export const ManifestVerifyDrawer: React.FC = () => {
             </div>
 
             {displayFiles.map((item) => {
-              const badge = statusBadge(item.status, item.hasPartFile);
-              const okBorder =
+              const pending = isDownloadingThis && item.status!=='verified';
+              const badge = pending ? {text:downloadProgress?.currentFile===item.filename?'下载中':'待复核',bg:'var(--accent-soft)',color:'var(--accent)'} : statusBadge(item.status, item.hasPartFile);
+              const okBorder = pending ||
                 item.status === 'verified' || item.status === 'pending_verify' || item.status === 'checking';
               return (
                 <div
@@ -352,7 +355,9 @@ export const ManifestVerifyDrawer: React.FC = () => {
           </div>
         </div>
 
-        {isConnected && (
+        {toast && <button role="status" onClick={dismissToast} className="shrink-0 max-h-[15vh] overflow-y-auto text-left break-all text-sm mx-4 my-2 p-3 rounded-xl border"
+          style={{background:'var(--bg-subtle)',color:toast.tone==='danger'?'var(--danger)':'var(--text-primary)'}}>{toast.text}</button>}
+        {isConnected && !isDownloadingThis && !isVerifyingThis && (
           <div className="px-4 md:px-6 py-2" style={{ backgroundColor: 'var(--bg-canvas)' }}>
             <button
               type="button"
@@ -368,10 +373,14 @@ export const ManifestVerifyDrawer: React.FC = () => {
 
         {/* 抽屉底部操作栏 */}
         <div
-          className="px-4 md:px-6 py-3.5 md:py-4 border-t flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5"
+          className="shrink-0 px-4 md:px-6 py-3 border-t grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
           style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-default)' }}
         >
-          {!isConnected ? (
+          {isDownloadingThis ? (
+            <button type="button" disabled className="col-span-full flex items-center justify-center gap-2 rounded-xl px-4 py-3 bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Loader2 className="w-4 h-4 animate-spin"/>下载中 · 完成后自动校验
+            </button>
+          ) : !isConnected ? (
             <button
               type="button"
               disabled={preparingEnv || colab.state === 'connecting'}
@@ -388,7 +397,7 @@ export const ManifestVerifyDrawer: React.FC = () => {
           ) : !report ? (
             <button
               type="button"
-              disabled={isVerifyingThis}
+              disabled={isVerifyingThis||!!isDownloadingThis}
               onClick={() => void verifyVariant(model.id, variant.id)}
               className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-[15px] font-semibold text-white disabled:opacity-60"
               style={{ backgroundColor: 'var(--accent)' }}
@@ -406,9 +415,7 @@ export const ManifestVerifyDrawer: React.FC = () => {
             >
               <Download className="w-4 h-4" />
               <span>
-                {isDownloadingThis
-                  ? '正在断点补齐缺失文件...'
-                  : report.verifiedCount > 0
+                {report.verifiedCount > 0
                     ? `仅补齐缺失文件（跳过已通过的 ${report.verifiedCount} 项）`
                     : '云端一键直下全量权重到 Drive'}
               </span>
@@ -419,7 +426,7 @@ export const ManifestVerifyDrawer: React.FC = () => {
             </div>
           )}
 
-          {isConnected && (
+          {isConnected && !isDownloadingThis && (
             <button
               type="button"
               disabled={!report?.passed || isVerifyingThis}
@@ -432,7 +439,7 @@ export const ManifestVerifyDrawer: React.FC = () => {
               title={report?.passed ? '启动 6 阶段锁版本一键部署' : '必须先核对并补齐全部权重文件才能部署'}
             >
               <Rocket className="w-4 h-4" />
-              <span>{report?.passed ? '一键部署并拉起' : '需校验通过后部署'}</span>
+              <span>{report?.passed ? '一键部署并拉起' : '等待校验'}</span>
             </button>
           )}
         </div>

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import math
+import time
 from uuid import uuid4
 from collections.abc import Awaitable, Callable
 
 import httpx
 
-from .auth import ProviderError
+from .auth import AuthManager, ProviderError
 from .colab_diagnostics import checked_error, google_json
 
 
@@ -24,19 +26,69 @@ class DriveConfirmation:
     def __init__(self) -> None:
         self.pending_id: str | None = None
         self._ready = asyncio.Event()
+        self._uri = self._ticket = None
+        self._until = self._retry_at = 0.0
+        self._opener = None
+        self._accepted = asyncio.Event()
+        self._opened = False
 
-    async def wait(self) -> None:
-        self._ready.clear()
-        self.pending_id = uuid4().hex
+    def _expire(self):
+        self._accepted.set()
+        self.pending_id = self._ticket = self._uri = self._opener = None
+        self._until = self._retry_at = 0.0
+
+    async def _launch(self):
+        # Shell acceptance does not prove that a browser window appeared.
+        # Never wait indefinitely for the OS or extend the billable deadline.
+        self._retry_at = time.monotonic() + 4
         try:
+            await asyncio.wait_for(self._opener(self._uri), 4)
+            return True
+        except (ProviderError, OSError, TimeoutError):
+            return False
+
+    async def browser(self, prompt_id: str, reopen: bool):
+        if not self.pending_id or self.pending_id != prompt_id or self._until <= time.monotonic():
+            return None
+        if not reopen:
+            await self._accepted.wait()
+        requested = self._opened and not reopen
+        if reopen and time.monotonic() >= self._retry_at:
+            requested = await self._launch()
+        if prompt_id != self.pending_id or self._until <= time.monotonic():
+            return None
+        return {"ticket": self._ticket, "requested": requested,
+                "remainingSeconds": math.ceil(self._until - time.monotonic())}
+
+    def destination(self, ticket: str):
+        if self.pending_id and ticket == self._ticket and self._until > time.monotonic():
+            return self._uri
+        return None
+
+    async def wait(self, uri, opener, progress, deadline) -> None:
+        AuthManager.validate_drive_uri(uri)
+        self._ready.clear()
+        self._accepted.clear()
+        self._opened = False
+        self.pending_id = uuid4().hex
+        self._ticket = uuid4().hex
+        self._uri, self._opener, self._until = uri, opener, deadline
+        try:
+            requested = await self._launch()
+            self._opened = requested
+            self._accepted.set()
+            if not self._ready.is_set():
+                await progress(("已请求系统打开 Google Drive 授权页。" if requested else "系统未能打开 Google Drive 授权页。")
+                               + "若没有弹出，请复制本机入口到浏览器。" + _GUIDANCE)
+                await progress("等待你在 BetterColab 中点击「我已授权，继续」。")
             await self._ready.wait()
         finally:
-            self.pending_id = None
+            self._expire()
 
     def confirm(self, prompt_id: str) -> bool:
-        if self.pending_id != prompt_id:
+        if self.pending_id != prompt_id or self._until <= time.monotonic():
             return False
-        self.pending_id = None
+        self._expire()
         self._ready.set()
         return True
 
@@ -108,6 +160,7 @@ async def authorize_drive(
         raise ProviderError(f"Google Drive {stage} 未确认授权（HTTP 200）。{_GUIDANCE}")
 
     try:
+        deadline = time.monotonic() + _CONSENT_TIMEOUT
         async with asyncio.timeout(_CONSENT_TIMEOUT):
             token = await grant()
             uri = await submit(token, "true")
@@ -117,19 +170,18 @@ async def authorize_drive(
                     return
             await progress(f"Google Drive {stage} 需要授权（HTTP 200，含 unauthorized_redirect_uri）。")
             stage = "浏览器授权"
-            await open_consent(uri)
-            await progress("已打开浏览器进行 Google Drive 授权：" + _GUIDANCE)
             if confirmation is not None:
                 # Consume the grant exactly once after the user's explicit action.
                 stage = "等待你在 BetterColab 中点击「我已授权，继续」"
-                await progress(stage + "。")
-                await confirmation.wait()
+                await confirmation.wait(uri, open_consent, progress, deadline)
                 await progress("正在向 Google 确认 Drive 权限。")
                 if await submit(token, "false") is None:
                     return
                 raise ProviderError("Google Drive POST dryrun=false 仍要求授权"
                                     "（HTTP 200，含 unauthorized_redirect_uri）。" + _GUIDANCE)
 
+            await open_consent(uri)
+            await progress("已请求浏览器打开 Google Drive 授权页。" + _GUIDANCE)
             for attempt, delay in enumerate(_RETRY_DELAYS):
                 await asyncio.sleep(delay)
                 if attempt:

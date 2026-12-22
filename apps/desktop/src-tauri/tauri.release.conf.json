@@ -1,6 +1,22 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "externalBin": ["binaries/bettercolab-backend"]
+    "externalBin": [
+      "binaries/bettercolab-backend"
+    ],
+    "resources": {
+      "binaries/runtime/": "runtime/"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      },
+      "nsis": {
+        "compression": "zlib"
+      }
+    },
+    "targets": [
+      "nsis"
+    ]
   }
 }

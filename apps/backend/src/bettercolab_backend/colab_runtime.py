@@ -11,7 +11,7 @@ import time
 from typing import Any
 
 from .auth import AuthManager, ProviderError
-from .provider import ColabProvider
+from .provider import AllocationEmpty, ColabProvider, ReleasedAfterFailure
 from .drive_auth import DriveConfirmation
 
 
@@ -93,6 +93,10 @@ class RuntimeManager:
                 self._extra.pop(name, None)
             else:
                 self._extra[name] = value
+        if model_id is not None:
+            self._extra["activeSource"] = getattr(self, "loaded_source", "drive")
+        else:
+            self._extra.pop("activeSource", None)
         if tunnel_port is not None:
             self._extra["tunnelPort"] = tunnel_port
         elif model_id is None:
@@ -103,6 +107,11 @@ class RuntimeManager:
             number = values.get(key)
             if type(number) in (float, int) and math.isfinite(number) and number >= 0:
                 self._metrics[key] = number
+        if "vramUsedGb" in values:
+            self._extra.pop("gpuUtilization", None)
+            pct = values.get("gpuUtilization")
+            if type(pct) is int and 0 <= pct <= 100:
+                self._extra["gpuUtilization"] = pct
         name = values.get("gpuName")
         if isinstance(name, str) and name.strip():
             self._extra["gpuName"] = name[:200]
@@ -120,6 +129,17 @@ class RuntimeManager:
     def confirm_drive(self, prompt_id: str) -> bool:
         return (self._state == "connecting" and self._release_task is None
                 and self._confirmation is not None and self._confirmation.confirm(prompt_id))
+
+    async def drive_browser(self, prompt_id: str, reopen: bool):
+        current = self._confirmation
+        if current and self._state == "connecting" and self._release_task is None:
+            result = await current.browser(prompt_id, reopen)
+            if self._confirmation is current and self._release_task is None:
+                return result
+
+    def drive_destination(self, ticket: str):
+        if self._confirmation and self._state == "connecting" and self._release_task is None:
+            return self._confirmation.destination(ticket)
 
     def _epoch(self) -> tuple[int, int]:
         return self._generation, self._account_epoch
@@ -249,6 +269,12 @@ class RuntimeManager:
             await self._publish()
             await self.hub.log("INFO", "colab", "Colab 实例、Google Drive 和 SSH 回环通道已验证。")
             return self._snapshot()
+        except (AllocationEmpty, ReleasedAfterFailure):
+            if self._release_task is None and self._generation == epoch[0]:
+                self._state = "disconnected"
+                self._metrics["cuBurnRatePerHour"] = 0.0
+                await self._publish()
+            raise
         except (Exception, asyncio.CancelledError):
             if self._release_task is None and self._generation == epoch[0]:
                 self._state = "error"
@@ -282,6 +308,7 @@ class RuntimeManager:
             if pending:
                 await asyncio.gather(*pending, return_exceptions=True)
             self._poll = self._attempt = self._account_task = None
+            was_connected = self._state == "connected"
             try:
                 # Idempotent: also reconciles unknown results for our own nbh.
                 await self.provider.disconnect()
@@ -305,7 +332,8 @@ class RuntimeManager:
                     await self.hub.log("WARN", "colab", "实例已释放，但本地推理状态清理失败。")
             await self.hub.log("WARN" if idle_only else "INFO", "colab", (
                 "Colab 实例超过闲置时限，已自动释放。"
-                if idle_only else "Colab 实例已断开并释放。"
+                if idle_only else "Colab 实例已断开并释放。" if was_connected
+                else "已完成本次连接清理。下次申请前会重新核对账号的实例和费率。"
             ))
             return self._snapshot()
         finally:
@@ -313,7 +341,9 @@ class RuntimeManager:
 
     async def _publish(self) -> None:
         await self.hub.publish("telemetry.tick", {"state": self._state, "gpuTier": self._gpu,
-                               **self._metrics, "idleRemainingSeconds": self._idle()})
+                               **self._metrics, "idleRemainingSeconds": self._idle(),
+                               **({"activeSource": self._extra["activeSource"]} if "activeSource" in self._extra else {}),
+                               **({"gpuUtilization": self._extra["gpuUtilization"]} if "gpuUtilization" in self._extra else {})})
 
     async def _fetch_sample(self) -> None:
         epoch = self._epoch()
@@ -327,6 +357,7 @@ class RuntimeManager:
                     self._warned_sample = False
         except Exception:
             if self._epoch() == epoch and self._state == "connected" and not self._warned_sample:
+                self._extra.pop("gpuUtilization", None)
                 self._warned_sample = True
                 await self.hub.log("WARN", "telemetry", "暂时无法刷新 Colab 遥测；保留上次确认数据。")
         finally:
@@ -342,6 +373,18 @@ class RuntimeManager:
         await self._fetch_sample()
         await self._publish()
 
+    async def _watch_panel(self):
+        probe = getattr(self, "panel_busy", None)
+        if probe is None:
+            return
+        try:
+            if await probe() and self.panel_busy is probe:
+                self.touch()
+        except Exception:
+            # Do not silently turn a failed browser check into unlimited idle billing.
+            if self._idle() <= 10:
+                await self.hub.log("WARN","colab","面板状态暂不可读，请核对原任务与闲置计费。")
+
     async def _loop(self) -> None:
         next_tick = time.monotonic()
         while True:
@@ -350,6 +393,8 @@ class RuntimeManager:
             if self._state != "connected" or self._release_task is not None:
                 self._schedule_account()
                 continue
+            if not self._active and getattr(self,"panel_busy",None):
+                await self._watch_panel()
             if not self._active and self._idle() == 0:
                 try:
                     await self.disconnect(idle_only=True)

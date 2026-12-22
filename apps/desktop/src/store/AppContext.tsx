@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CATALOG_MODELS,
+  hasBuiltinWorkflow,
   GPU_TIER_SPECS,
   INITIAL_GALLERY_ITEMS,
   buildVerifyReport,
@@ -17,7 +18,7 @@ import type {
   ConcreteGpuTier, GpuTier,
   DownloadProgressState,
   GalleryItem,
-  GenerationJob,
+  GenerationJob, QueueSettings, Shot,
   MaintenanceAction, MaintenanceResult, UninstallRequest, UninstallResult,
   LogEntry,
   ModelManifest,
@@ -38,6 +39,19 @@ export type WeightStorageTarget = 'cloud_drive' | 'local_and_drive';
 
 interface AppContextValue {
   navPage: NavPage;
+  professional: boolean;
+  easySource: 'drive'|'hf';
+  setEasySource: (s:'drive'|'hf')=>void;
+  setProfessional: (v:boolean)=>void;
+  effectiveOutput: string;
+  setEffectiveOutput: (v:string)=>void;
+  language: string;
+  setLanguage: (id:string) => void;
+  extraDrive: {kind:string;alias:string};
+  setExtraDrive: (drive:{kind:string;alias:string})=>void;
+  cloudBusy: boolean;
+  setCloudBusy: (busy:boolean) => void;
+  refreshRuntime: () => Promise<void>;
   setNavPage: (page: NavPage) => void;
   backendMode: BackendMode;
   setBackendMode: (mode: BackendMode) => void;
@@ -89,16 +103,21 @@ interface AppContextValue {
   pipeline: PipelineState;
   downloadProgress: DownloadProgressState | null;
   jobs: GenerationJob[];
+  queue: QueueSettings;
+  changeQueue: (change: Partial<QueueSettings>) => Promise<void>;
+  changeGallery: (ids: string[], action: 'favorite' | 'unfavorite' | 'archive') => Promise<void>;
   gallery: GalleryItem[];
   logs: LogEntry[];
   connectionProgress: string;
+  connectionFailure: string;
   toast: ToastMessage | null;
   dismissToast: () => void;
 
   selectGpuTier: (tier: ConcreteGpuTier) => void;
   connectColab: (tier?: GpuTier, options?: { silentError?: boolean }) => Promise<boolean>;
   disconnectColab: (options?: { silent?: boolean; keepPreparing?: boolean; internal?: boolean }) => Promise<boolean>;
-  retryConnectColab: (tier?: GpuTier) => Promise<void>;
+  retryConnectColab: (tier?: GpuTier, onlyConnect?: boolean) => Promise<void>;
+  replaceIdleGpu: (tier: ConcreteGpuTier) => Promise<void>;
   cancellingConnection: boolean;
   preparingEnv: boolean;
   autoConnectAndPrepare: (modelId: string, variantId: string) => Promise<void>;
@@ -112,11 +131,14 @@ interface AppContextValue {
   cancelLogin: () => Promise<void>;
   saveProxy: (url: string) => Promise<void>;
   switchModel: (modelId: string, variantId: string) => Promise<boolean>;
+  importWorkflow: (file: File) => Promise<void>;
   verifyVariant: (modelId: string, variantId: string) => Promise<VerifyReport>;
   startDownload: (modelId: string, variantId: string, onlyMissing: boolean) => Promise<void>;
   startDeploy: (modelId: string, variantId: string, simulateBroken?: boolean) => Promise<void>;
   applyGpuPreset: () => void;
-  submitJob: () => Promise<void>;
+  stitch: (batch: string) => Promise<void>;
+  redraw: (item: GalleryItem) => Promise<void>;
+  submitJob: (count?: number, overrides?: GenerationJob["params"], shots?: Shot[]) => Promise<void>;
   cancelJob: (jobId: string) => void;
   loadGalleryParamsToStudio: (item: GalleryItem) => void;
   appendLog: (level: LogEntry['level'], source: string, message: string) => void;
@@ -156,7 +178,7 @@ function buildDefaultParamsForTask(
   for (const input of task.inputs) {
     const isPromptText =
       input.type === 'textarea' || (input.type === 'text' && TEXT_PROMPT_KEYS.has(input.key));
-    if (isPromptText && !autoFillExample) {
+    if (isPromptText && !autoFillExample && !task.id.startsWith("import-")) {
       next[input.key] = '';
     } else if (input.defaultValue !== undefined) {
       next[input.key] = input.defaultValue;
@@ -205,6 +227,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [autoFallbackGpu, setAutoFallbackGpu] = useState<boolean>(savedPrefs.autoFallbackGpu ?? false);
 
+  const [easySource,setEasySource] = useState<'drive'|'hf'>('drive');
+  const [professional,setProfessional] = useState(false);
+  const [effectiveOutput,setEffectiveOutput] = useState('');
+  const [language, setLanguage] = useState('');
+  const [extraDrive,setExtraDrive]=useState({kind:'',alias:''});
+  const [cloudBusy, setCloudBusy] = useState(false);
+  useEffect(()=>{ if (backendMode !== 'live') setLanguage(''); },[backendMode]);
   const [navPage, setNavPage] = useState<NavPage>('studio');
   const [gpuPickerOpen, setGpuPickerOpen] = useState<boolean>(false);
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(false);
@@ -275,19 +304,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [models, setModels] = useState<ModelManifest[]>(CATALOG_MODELS);
   const [verifyMap, setVerifyMap] = useState<Record<string, Record<string, VerifyReport>>>(() =>
-    createInitialVerifyMap()
+    backendMode === 'mock' ? createInitialVerifyMap() : {}
   );
+  useEffect(() => {
+    if (backendMode === 'live' && colab.state !== 'connected') setVerifyMap({});
+  }, [backendMode, colab.state]);
 
   const [activeModelId, setActiveModelId] = useState<string>(config.defaultModelId);
   const [activeVariantId, setActiveVariantId] = useState<string>(config.defaultVariantId);
 
-  const activeModel = useMemo(
+  const selectedModel = useMemo(
     () => models.find((m) => m.id === activeModelId) ?? models[0],
     [models, activeModelId]
   );
   const activeVariant = useMemo(
-    () => activeModel.variants.find((v) => v.id === activeVariantId) ?? activeModel.variants[0],
-    [activeModel, activeVariantId]
+    () => selectedModel.variants.find((v) => v.id === activeVariantId) ?? selectedModel.variants[0],
+    [selectedModel, activeVariantId]
+  );
+  const activeModel = useMemo(
+    () => ({...selectedModel, tasks: selectedModel.tasks.filter(t => !t.variantId || t.variantId === activeVariant.id)}),
+    [selectedModel, activeVariant]
   );
 
   const [activeTaskIdState, setActiveTaskIdState] = useState<string>(activeModel.tasks[0].id);
@@ -308,8 +344,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const defaultParamsForCurrent = useMemo(
-    () => buildDefaultParamsForTask(activeModel, activeTaskId, autoFillExamplePrompt),
-    [activeModel, activeTaskId, autoFillExamplePrompt]
+    () => ({
+      ...buildDefaultParamsForTask(activeModel, activeTaskId, autoFillExamplePrompt),
+      ...(colab.gpuTier === 'T4' ? activeModel.tasks.find(t => t.id === activeTaskId)?.gpuPresets.T4 : {})
+    }),
+    [activeModel, activeTaskId, autoFillExamplePrompt, colab.gpuTier]
   );
 
   const draftParams = useMemo(
@@ -373,9 +412,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgressState | null>(null);
+  const [queue, setQueue] = useState<QueueSettings>({ pending: [], paused: false, pauseOnError: false, autoDisconnect: false, releasing: false });
+  const queueVersion = useRef(0);
+  const refreshJobs = async () => {
+    const version = ++queueVersion.current;
+    const result = await apiClient.getJobs();
+    if (version !== queueVersion.current) return;
+    setJobs(result.jobs.reverse());
+    if (result.queue) setQueue(result.queue);
+  };
+  const changeQueue = async (change: Partial<QueueSettings>) => {
+    try {
+      await apiClient.changeQueue(change);
+      await refreshJobs();
+    } catch (error) {
+      showToast('warn', (error as Error).message);
+      void refreshJobs().catch(() => {});
+    }
+  };
+  const changeGallery = async (ids: string[], action: 'favorite' | 'unfavorite' | 'archive') => {
+    try {
+      setGallery((await apiClient.changeGallery(ids, action)).items);
+    } catch (error) {
+      showToast('warn', (error as Error).message);
+    }
+  };
   const [jobs, setJobs] = useState<GenerationJob[]>([]);
   const [gallery, setGallery] = useState<GalleryItem[]>(INITIAL_GALLERY_ITEMS);
   const [connectionProgress, setConnectionProgress] = useState('');
+  const [connectionFailure, setConnectionFailure] = useState('');
   const [logs, setLogs] = useState<LogEntry[]>([
     {
       id: 'log-1',
@@ -487,7 +552,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (backendMode !== 'live') return;
     // Clear demo account/runtime state immediately on a real connection attempt.
     setColab(prev => ({...prev,state:'disconnected',activeModelId:undefined,activeVariantId:undefined,
-      vramTotalGb:0,vramUsedGb:0,ramTotalGb:0,ramUsedGb:0,driveTotalGb:0,driveUsedGb:0,cuRemaining:0,cuBurnRatePerHour:0,idleRemainingSeconds:0,tunnelPort:undefined}));
+      gpuUtilization:undefined,vramTotalGb:0,vramUsedGb:0,ramTotalGb:0,ramUsedGb:0,driveTotalGb:0,driveUsedGb:0,cuRemaining:0,cuBurnRatePerHour:0,idleRemainingSeconds:0,tunnelPort:undefined}));
     setVerifyMap({}); setLogs([]); setJobs([]); setGallery([]);
     setPipeline({overallStatus:'idle',stages:[]});
     let cancelled = false;
@@ -525,9 +590,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         for (const item of modelsRes.models) {
           nextVerify[item.manifest.id] = item.verifyByVariant;
         }
-        setVerifyMap(nextVerify);
+        setVerifyMap(colabRes.state === 'connected' ? nextVerify : {});
         setPipeline(deployRes);
-        setJobs(jobsRes.jobs);
+        setJobs(jobsRes.jobs.reverse());
+        if (jobsRes.queue) setQueue(jobsRes.queue);
         setGallery(galleryRes.items);
         // REST returns oldest first. WS entries are prepended.
         const recent = logsRes.entries.slice().reverse();
@@ -554,14 +620,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const p = evt.payload;
       if (evt.type === 'telemetry.tick') {
         const tick = p as unknown as Partial<ColabStatus>;
-        if (tick.drivePromptId) cardAcquiredRef.current = true;
+        if (tick.drivePromptId || tick.state === 'connected') cardAcquiredRef.current = true;
+        if (tick.state === 'disconnected') cardAcquiredRef.current = false;
         ++statusRevision.current;
         observeConnect(tick);
         // WS telemetry omits optional model/tunnel details. Keep them while online;
         // clear old instance identity when a release is acknowledged.
         setColab(prev => tick.state === 'disconnected'
-          ? {...prev, activeModelId: undefined, activeVariantId: undefined, gpuName: undefined, tunnelPort: undefined, ...tick}
-          : {...prev, ...tick});
+          ? {...prev, activeModelId: undefined, activeVariantId: undefined, gpuName: undefined, tunnelPort: undefined, gpuUtilization: undefined, ...tick}
+          : {...prev, gpuUtilization: undefined, ...tick});
         if (tick.state === 'disconnected' || tick.state === 'error') {
           if (!autoRecoveringRef.current) {
             pendingAutoDeployRef.current = null;
@@ -577,6 +644,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } else if (evt.type === 'pipeline.update') {
         const nextPipeline = p as unknown as PipelineState;
         setPipeline(nextPipeline);
+        if (nextPipeline.overallStatus === 'error') {
+          const failed = nextPipeline.stages.find(stage => stage.status === 'error');
+          showToast('danger', (failed?.label ?? '部署') + '失败 · ' + (failed?.message || '请查看部署与诊断'));
+          void readRuntimeStatus().catch(() => {});
+        }
         if (nextPipeline.overallStatus === 'ready') {
           setColab((prev) => ({
             ...prev,
@@ -629,6 +701,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const pending = pendingAutoDeployRef.current;
         if (pending && pending.modelId === vr.modelId && pending.variantId === vr.variantId) {
           pendingAutoDeployRef.current = null;
+          deployLock.current = false;
           setPreparingEnv(false);
           if (vr.passed) {
             showToast('ok', '权重校验 100% 通过，正在自动启动 6 阶段锁版本部署...');
@@ -651,6 +724,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           activeModelId: sw.modelId ?? prev.activeModelId,
           activeVariantId: sw.variantId ?? prev.activeVariantId
         }));
+      } else if (evt.type === 'queue.updated') {
+        setQueue(p as unknown as QueueSettings);
+        void refreshJobs().catch(() => {});
       } else if (evt.type === 'job.progress') {
         const jp = p as unknown as {
           jobId: string;
@@ -663,8 +739,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             j.id === jp.jobId
               ? {
                   ...j,
+                  startedAt: j.startedAt ?? new Date().toISOString(),
                   status: jp.progress >= 95 ? 'downloading_result' : 'running',
-                  progress: jp.progress,
+                  progress: Math.max(j.progress, jp.progress),
                   stepLabel: jp.stepLabel,
                   etaSeconds: jp.etaSeconds
                 }
@@ -672,6 +749,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           )
         );
       } else if (evt.type === 'job.completed') {
+        void refreshJobs().catch(() => {});
         const jc = p as unknown as {
           jobId: string;
           localOutputPath?: string;
@@ -714,8 +792,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             cardAcquiredRef.current = true;
           }
         }
+        if (entry.source === 'jobs' && entry.level === 'ERROR') showToast('danger', entry.message);
         if (entry.source === 'verify') setVerifyProgressNote(entry.message);
         if (entry.level === 'ERROR' && entry.source === 'download') {
+          showToast('danger', '下载或备份失败 · ' + entry.message);
           pendingAutoDeployRef.current = null;
           setPreparingEnv(false);
           setVerifyProgressNote('');
@@ -822,10 +902,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateConfig = (patch: Partial<AppConfig>) => {
+    if (patch.driveModelsRoot && patch.driveModelsRoot !== config.driveModelsRoot) setVerifyMap({});
     if (patch.preferredGpuTier) preferredTier.current = patch.preferredGpuTier;
     setConfig((prev) => ({ ...prev, ...patch }));
     if (backendMode === 'live') {
-      apiClient.patchConfig(patch).catch((err) => showToast('danger', (err as Error).message));
+      apiClient.patchConfig(patch).catch((err) => {
+        if (patch.experimentalT4H3!==undefined||patch.localOutputDir!==undefined) {
+          setConfig(prev=>({...prev,...(patch.experimentalT4H3!==undefined&&prev.experimentalT4H3===patch.experimentalT4H3?{experimentalT4H3:config.experimentalT4H3}:{}),
+            ...(patch.localOutputDir!==undefined&&prev.localOutputDir===patch.localOutputDir?{localOutputDir:config.localOutputDir}:{})}));
+        }
+        if (patch.driveModelsRoot) {
+          setConfig(prev => prev.driveModelsRoot === patch.driveModelsRoot
+            ? {...prev, driveModelsRoot: config.driveModelsRoot} : prev);
+        }
+        showToast('danger', (err as Error).message);
+      });
     }
   };
 
@@ -861,6 +952,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ++statusRevision.current;
     pendingCommand.current = 'connect';
     lastConnectErrorRef.current = null;
+    setConnectionFailure('');
     setConnectionProgress('');
     colabStateRef.current = 'connecting';
     setColab(prev => ({...prev, state: 'connecting', gpuTier: selectedTier}));
@@ -878,6 +970,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         colabStateRef.current = status.state;
         setColab(status);
         if (status.state !== 'connected') return false;
+        cardAcquiredRef.current = true;
         showToast('ok', '已连接 Colab GPU 运行时');
         return true;
       } catch (err) {
@@ -887,9 +980,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           status: err instanceof ApiError ? err.status : undefined,
           message: msg
         };
-        colabStateRef.current = 'error';
-        setColab((prev) => ({ ...prev, state: 'error' }));
-        void readRuntimeStatus().catch(() => {});
+        setConnectionFailure(msg.split(' [ws=')[0]);
+        // 等待后端给出清理结果。已释放的会话无需再让用户重置。
+        try {
+          const latest = await readRuntimeStatus();
+          if (command !== runtimeCommand.current) return false;
+          if (latest.state === 'disconnected') cardAcquiredRef.current = false;
+        } catch {
+          if (command !== runtimeCommand.current) return false;
+          colabStateRef.current = 'error';
+          setColab(prev => ({ ...prev, state: 'error' }));
+        }
         if (!options?.silentError) {
           showToast('danger', `连接 Colab 失败：${msg}`);
         }
@@ -968,14 +1069,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           finally { window.clearInterval(timer); controller.abort(); }
           if (command !== runtimeCommand.current) return false;
         }
+        const wasConnected = colabStateRef.current === 'connected';
         const status = await apiClient.disconnectColab();
         if (command !== runtimeCommand.current) return false;
         ++statusRevision.current;
         colabStateRef.current = status.state;
         setColab(status);
         if (status.state !== 'disconnected') return false;
+        cardAcquiredRef.current = false;
+        setConnectionFailure('');
         if (!options?.silent) {
-          showToast('info', cancelling ? '已取消连接，当前没有已连接的实例。' : '已断开并释放云端 GPU 实例');
+          if (wasConnected) showToast('info', '已断开并释放云端 GPU 实例');
+          else showToast('info', '本次连接已清理。下次申请前会自动核对云端实例和费率。');
         }
         return true;
       } catch (err) {
@@ -1135,6 +1240,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('ok',backendMode === 'mock' ? '已保存演示网络设置。' : url ? '已保存出站代理地址。' : '已恢复跟随系统代理。');
   };
 
+  const importWorkflow = async (file: File) => {
+    try {
+      if (file.size > 1024 * 1024) throw new Error('工作流不能超过 1 MiB。');
+      const graph: unknown = JSON.parse(await file.text());
+      const result = await apiClient.importWorkflow(activeModel.id, activeVariant.id, graph);
+      const list = await apiClient.getModels();
+      setModels(list.models.map(m => m.manifest));
+      setActiveTaskIdState(result.taskId);
+      showToast('ok', '已保存为当前变体的自定义任务。部署前会按清单核对权重。');
+      if (colab.state === 'connected') {
+        const report = await verifyVariant(activeModel.id, activeVariant.id);
+        if (!report.passed) setVerifyDrawerTarget({modelId:activeModel.id, variantId:activeVariant.id});
+      }
+    } catch (err) {
+      showToast('danger', err instanceof SyntaxError ? '文件不是有效的 JSON。' : (err as Error).message);
+    }
+  };
+
   const verifyVariant = async (modelId: string, variantId: string): Promise<VerifyReport> => {
     setVerifyingTarget({ modelId, variantId });
     try {
@@ -1165,10 +1288,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const switchLock = useRef(false);
+  const deployLock = useRef(false);
+  const sourceFor = (id:string) => easySource === 'hf' && models.find(m=>m.id===id)?.tasks.some(t=>t.outputType==='image'||t.outputType==='video') ? 'hf' : 'drive';
   const switchModel = async (modelId: string, variantId: string): Promise<boolean> => {
-    pendingAutoDeployRef.current = null;
-    setPreparingEnv(false);
-    setDownloadProgress(null);
+    if (cloudBusy || switchLock.current || deployLock.current || preparingEnv || pipeline.overallStatus === 'running') {
+      showToast('info', '当前操作尚未完成，请等待部署结束再切换。');
+      return false;
+    }
     const model = models.find((m) => m.id === modelId);
     const variant = model?.variants.find((v) => v.id === variantId);
     if (!model || !variant) return false;
@@ -1183,13 +1310,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const nextTaskId = model.tasks[0].id;
       setActiveTaskIdState(nextTaskId);
       updateConfig({ defaultModelId: modelId, defaultVariantId: variantId });
+      setLanguage('');
       setNavPage('studio');
       showToast('info', `已选中 ${model.name} (${variant.quantization})，请在左下角一键连卡并配齐环境`);
       return true;
     }
 
     const targetReport = verifyMap[modelId]?.[variantId];
-    if (!targetReport?.passed) {
+    if (backendMode === 'mock' && !targetReport?.passed) {
       appendLog(
         'ERROR',
         'manifest_gate',
@@ -1200,9 +1328,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
 
+    switchLock.current = true;
+    setSwitchingModel(true);
     if (backendMode === 'live') {
       try {
-        await apiClient.switchModel(modelId, variantId);
+        await apiClient.switchModel(modelId, variantId, sourceFor(modelId));
       } catch (err) {
         if (err instanceof ApiError && err.verifyReport) {
           setVerifyMap((prev) => ({
@@ -1211,12 +1341,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }));
           setVerifyDrawerTarget({ modelId, variantId });
         }
+        void readRuntimeStatus().catch(() => {});
+        switchLock.current = false;
+        setSwitchingModel(false);
         showToast('danger', `切换模型被阻断：${(err as Error).message}`);
         return false;
       }
     }
 
-    setSwitchingModel(true);
     appendLog('INFO', 'inference_engine', `正在卸载当前模型显存并热切换至 ${model.name} (${variant.quantization})...`);
     if (backendMode === 'mock') {
       setColab((prev) => ({ ...prev, vramUsedGb: prev.state === 'connected' ? 2.1 : 0 }));
@@ -1240,7 +1372,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : 0
     }));
 
+    switchLock.current = false;
     setSwitchingModel(false);
+    setLanguage('');
     setNavPage('studio');
     appendLog('INFO', 'inference_engine', `模型已切换为 ${model.name} (${variant.quantization}) · 配方 ${model.recipeVersion}`);
     showToast('ok', `已一键切换至 ${model.name} (${variant.quantization})`);
@@ -1315,6 +1449,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (requireBinding('下载模型权重')) return;
     if (backendMode === 'live') {
       if (colab.state === 'error') {
+        if (cardAcquiredRef.current) {
+          showToast('warn', '请先核对已分配实例并手动释放，下载操作不会自动换卡。');
+          return;
+        }
         const resetOk = await disconnectColab();
         if (!resetOk) return;
       }
@@ -1389,20 +1527,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('ok', `${model.name} (${variant.quantization}) 权重已补齐并通过强校验，可一键部署`);
   };
 
-  // 后端所有 ProviderError 都会以 HTTP 503 返回；必须严格限定为「尚未抢到卡 + Google 分配接口 503」，
-  // 绝不允许把已抢卡后的 Drive / 内核 / SSH 波动误判为分配 503 而丢卡重连。
-  const isTransient503 = (info: { status?: number; message: string } | null) =>
-    !cardAcquiredRef.current &&
-    info?.status === 503 &&
-    /Google Colab：.*HTTP 503/i.test(info.message) &&
-    !/OpenSSH|SSH|主机密钥|回环|Drive|内核|远端任务超时|QUOTA_DENIED|quotaExceeded|DENYLISTED|PERMISSION_DENIED|TOO_MANY_ASSIGNMENTS|CONCURRENT/i.test(
-      info.message
-    ) &&
-    !/拒绝本次配额|拒绝并发|未获授权|可用资格列表不包含/.test(info.message);
-
-  // 仅在尚未抢到卡且明确为缺卡/配额/分配 503 时允许顺延备选卡；一旦抢到卡或已进入挂载/SSH 阶段绝不换卡。
+  // 仅在尚未抢到卡且明确为缺卡/配额 时允许顺延备选卡；一旦抢到卡或已进入挂载/SSH 阶段绝不换卡。
   const isFallbackableCardError = (info: { status?: number; message: string } | null) => {
-    if (!info || cardAcquiredRef.current) return false;
+    if (!info || cardAcquiredRef.current || /已拿到|已收到实例|实例已释放|未确认释放/.test(info.message)) return false;
     if (info.status === 401 || info.status === 403) return false;
     if (
       /OpenSSH|SSH|主机密钥|回环|Drive|内核|远端任务超时|未获授权|DENYLISTED|PERMISSION_DENIED|拒绝并发|TOO_MANY_ASSIGNMENTS|CONCURRENT|账号已有|没有可用 Colab 计算单元|已有或尚待核对|未确认释放/i.test(
@@ -1411,19 +1538,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ) {
       return false;
     }
-    if (isTransient503(info) || info.status === 429) return true;
+    if (/尚未确认|分配结果不明|尚待核对|暂未确认/.test(info.message)) return false;
     return /当前不可用|可用资格列表不包含|拒绝本次配额|GPU_UNAVAILABLE|ACCELERATOR_UNAVAILABLE|NO_CAPACITY|OUT_OF_CAPACITY|INSUFFICIENT_CAPACITY|QUOTA_DENIED_REQUESTED_VARIANTS/i.test(
       info.message
     );
   };
 
-  const clearErrorWithGrace = async (): Promise<boolean> => {
+  const clearErrorWithGrace = async (explicitRetry = false): Promise<boolean> => {
     for (let attempt = 0; attempt < 3; attempt++) {
-      if (userCancelledRef.current) return false;
+      if (userCancelledRef.current || (cardAcquiredRef.current && !explicitRetry)) return false;
       const ok = await disconnectColab({ silent: attempt < 2, keepPreparing: true, internal: true });
       if (ok) return true;
       if (attempt < 2) {
-        setConnectionProgress('正在等待 Google 确认上次分配未计费（约 6 秒后自动重置并重连）…');
+        setConnectionProgress('正在核对上一轮连接，6 秒后再次检查。尚未申请新卡。');
         await new Promise((r) => setTimeout(r, 6500));
       }
     }
@@ -1437,14 +1564,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let currentState = colabStateRef.current;
       if (currentState === 'error') {
         setConnectionProgress('正在安全核对上次会话并重新发起连卡…');
-        const cleared = await clearErrorWithGrace();
+        // 用户主动重试可以清理本次失败的申请。自动顺延仍严格禁止在拿到卡后触发。
+        const cleared = await clearErrorWithGrace(true);
         if (!cleared || userCancelledRef.current) return false;
         currentState = 'disconnected';
       }
       if (currentState === 'connected') return true;
 
       const targetTier = overrideTier ?? preferredTier.current;
-      const queue = autoFallbackGpuRef.current
+      const queue = autoFallbackGpuRef.current && targetTier !== 'T4'
         ? buildFallbackGpuQueue(targetTier, activeVariantMinVramRef.current)
         : [(targetTier === 'AUTO' ? 'L4' : targetTier) as ConcreteGpuTier];
       const primary = queue[0];
@@ -1459,20 +1587,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (userCancelledRef.current) return false;
 
       let errInfo = lastConnectErrorRef.current;
-      if (isTransient503(errInfo)) {
-        const label = GPU_TIER_SPECS[primary].shortName;
-        showToast('info', `${label} 遇 Google 临时 503 抖动，正在安全核对并换新请求自动重连…`);
-        setConnectionProgress(`首次向 Google 申请 ${label} 遇 503 抖动，正在安全核对并换新请求自动重试…`);
-        await new Promise((r) => setTimeout(r, 1500));
-        if (userCancelledRef.current) return false;
-        const cleared = await clearErrorWithGrace();
-        if (!cleared || userCancelledRef.current) return false;
-        const retryOk = await connectColab(primary, { silentError: true });
-        if (retryOk) return true;
-        if (userCancelledRef.current) return false;
-        errInfo = lastConnectErrorRef.current;
-      }
-
+      // Transient errors have already been reconciled with the original nbh.
       if (hasFallbacks && isFallbackableCardError(errInfo)) {
         const primaryLabel = GPU_TIER_SPECS[primary].shortName;
         for (const fallbackTier of queue.slice(1)) {
@@ -1486,7 +1601,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             `${primaryLabel} 暂不可用，正在自动顺延尝试 ${fbSpec.shortName}（${fbSpec.cuPerHour} CU/h）…`
           );
           setConnectionProgress(
-            `${primaryLabel} 暂不可用，已核对未扣费，正在自动顺延申请 ${fbSpec.shortName}…`
+            `${primaryLabel} 暂不可用，正在按设置尝试 ${fbSpec.shortName}…`
           );
           appendLog(
             'INFO',
@@ -1515,7 +1630,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const retryConnectColab = async (tier?: GpuTier): Promise<void> => {
+  const replaceIdleGpu = async (tier: ConcreteGpuTier) => {
+    if (backendMode !== 'live' || colabStateRef.current !== 'connected' || pendingCommand.current ||
+        tier === colab.gpuTier || switchLock.current || deployLock.current || preparingEnv) return;
+    switchLock.current = true;
+    setPreparingEnv(true);
+    try {
+      const [session, tasks, deploy] = await Promise.all([
+        apiClient.getColabStatus(), apiClient.getJobs(), apiClient.getDeployStatus()
+      ]);
+      if (session.state !== 'connected' || session.gpuTier !== colab.gpuTier ||
+          pendingCommand.current || deploy.overallStatus === 'running' || downloadProgress || verifyingTarget ||
+          tasks.queue.pending.length || tasks.queue.releasing || tasks.queue.recovery ||
+          tasks.jobs.some(j => ['queued', 'running', 'downloading_result'].includes(j.status))) {
+        showToast('warn', '会话已变化或还有任务，已停止换卡。');
+        return;
+      }
+      // 仅响应用户明确确认的换卡。释放失败或状态不明时，绝不继续申请。
+      if (!await disconnectColab({internal:true, keepPreparing:true})) return;
+      selectGpuTier(tier);
+      await connectColab(tier);
+    } catch (err) {
+      showToast('danger', '换卡已停止，' + safeServiceMessage(err));
+    } finally {
+      switchLock.current = false;
+      setPreparingEnv(false);
+    }
+  };
+
+  const retryConnectColab = async (tier?: GpuTier, onlyConnect = false): Promise<void> => {
+    if (!onlyConnect && hasBuiltinWorkflow(activeModel.id)) {
+      return autoConnectAndPrepare(activeModel.id, activeVariant.id, tier);
+    }
     if (requireBinding('重新连接算力')) return;
     setPreparingEnv(true);
     try {
@@ -1525,20 +1671,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const autoConnectAndPrepare = async (modelId: string, variantId: string) => {
-    if (requireBinding('一键连卡并配齐环境')) return;
+  const autoConnectAndPrepare = async (modelId: string, variantId: string, tier?: GpuTier) => {
+    if (requireBinding('一键连卡并配齐环境') || preparingEnv || deployLock.current || switchLock.current ||
+        pendingAutoDeployRef.current || pipeline.overallStatus === 'running') return;
+    deployLock.current = backendMode === 'live';
     setPreparingEnv(true);
     try {
-      const connected = await connectWithAutoRecovery();
+      const connected = await connectWithAutoRecovery(tier);
       if (!connected) return;
 
       if (backendMode === 'live') {
         setVerifyingTarget({ modelId, variantId });
         try {
-          await apiClient.startDeploy(modelId, variantId);
+          await apiClient.startDeploy(modelId, variantId, sourceFor(modelId));
           showToast('ok', '权重校验 100% 通过，正在创作台安装依赖并拉起推理引擎');
         } catch (err) {
-          if (err instanceof ApiError && err.status === 409 && err.verifyReport) {
+          if (sourceFor(modelId) === 'drive' && err instanceof ApiError && err.status === 409 && err.verifyReport) {
             storeVerifyReport(err.verifyReport);
             pendingAutoDeployRef.current = { modelId, variantId };
             await apiClient.resumeMissing(modelId, variantId, weightStorageTarget === 'local_and_drive');
@@ -1564,6 +1712,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pendingAutoDeployRef.current = null;
       showToast('danger', `一键连卡配环境失败：${(err as Error).message}`);
     } finally {
+      deployLock.current = false;
       if (!pendingAutoDeployRef.current) {
         setPreparingEnv(false);
       }
@@ -1575,7 +1724,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('info','校验演示仅限内置演示模式。'); return;
     }
     if (backendMode === 'live') {
-      if (requireBinding('部署模型')) return;
+      if (requireBinding('部署模型') || deployLock.current || switchLock.current || pipeline.overallStatus === 'running') return;
+      deployLock.current = true;
       try {
         await apiClient.startDeploy(modelId, variantId);
         showToast('info', '正在安装锁定环境并拉起远端推理引擎…');
@@ -1588,7 +1738,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setVerifyDrawerTarget({ modelId, variantId });
         }
         showToast('danger', `部署被阻断：${(err as Error).message}`);
-      }
+      } finally { deployLock.current = false; }
       return;
     }
 
@@ -1694,7 +1844,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const applyGpuPreset = () => {
     const task = activeModel.tasks.find((t) => t.id === activeTaskId) ?? activeModel.tasks[0];
     const tier = (colab.gpuTier === 'AUTO' ? 'A100_40G' : colab.gpuTier) as ConcreteGpuTier;
-    const preset = task.gpuPresets[tier] ?? task.gpuPresets.A100_40G ?? task.gpuPresets.L4;
+    const preset = task.gpuPresets[tier];
     if (!preset) {
       showToast('info', `当前模型对 ${GPU_TIER_SPECS[tier].shortName} 无须额外缩放参数`);
       return;
@@ -1704,13 +1854,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('ok', `已一键匹配 ${GPU_TIER_SPECS[tier].shortName} 安全参数预设`);
   };
 
-  const submitJob = async () => {
+  const stitch = async (batch: string) => {
+    try {
+      setGallery((await apiClient.stitch(batch)).items);
+      showToast('ok', '已按每段最新版本生成合片');
+    } catch (e) { showToast('warn', (e as Error).message); }
+  };
+  const redraw = async (item: GalleryItem) => {
+    try {
+      await apiClient.createJob({modelId:item.modelId, variantId:item.variantId, taskId:item.taskId,
+        params:{}, redrawId:item.id, backupToDrive:config.backupToDrive});
+      showToast('ok', '已单独加入重抽队列');
+      await refreshJobs();
+    } catch (e) { showToast('warn', (e as Error).message); }
+  };
+
+  const submitJob = async (count = 1, overrides?: GenerationJob["params"], shots?: Shot[]) => {
     if (colab.state !== 'connected') {
       showToast('warn', '请先在左侧栏连接一个 Colab GPU 实例');
       return;
     }
     const report = verifyMap[activeModel.id]?.[activeVariant.id];
-    if (!report?.passed) {
+    const selected = sourceFor(activeModel.id);
+    if (backendMode === 'live' && (colab.activeModelId !== activeModel.id ||
+        colab.activeVariantId !== activeVariant.id || (colab.activeSource ?? 'drive') !== selected)) {
+      showToast('warn', '请先按所选权重来源加载当前模型');
+      return;
+    }
+    if (selected === 'drive' && !report?.passed) {
       showToast('danger', '当前模型权重尚未全部校验通过，已阻止提交推理');
       setVerifyDrawerTarget({ modelId: activeModel.id, variantId: activeVariant.id });
       return;
@@ -1719,14 +1890,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const task = activeModel.tasks.find((t) => t.id === activeTaskId) ?? activeModel.tasks[0];
     if (backendMode === 'live') {
       try {
-        const created = await apiClient.createJob({
+        await apiClient.createJob({
+          count, shots,
           modelId: activeModel.id,
           variantId: activeVariant.id,
           taskId: task.id,
-          params: draftParams,
+          params: overrides ?? draftParams,
           backupToDrive: config.backupToDrive
         });
-        setJobs((prev) => [created, ...prev]);
+        await refreshJobs().catch(() => showToast("warn", "已提交，暂时无法刷新队列。"));
       } catch (err) {
         showToast('danger', `提交生成任务失败：${(err as Error).message}`);
       }
@@ -1838,7 +2010,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const cancelJob = (jobId: string) => {
     if (backendMode === 'live') {
-      apiClient.cancelJob(jobId).catch(() => {});
+      void apiClient.cancelJob(jobId).then(refreshJobs).catch(err => showToast("warn", err.message));
+      return;
     }
     setJobs((prev) =>
       prev.map((j) =>
@@ -1854,6 +2027,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveTaskIdState(item.taskId);
     const targetKey = `${item.modelId}::${item.variantId}::${item.taskId}`;
     setDraftsByKey((prev) => ({ ...prev, [targetKey]: { ...item.params } }));
+    setLanguage('');
     setNavPage('studio');
     showToast('ok', `已将「${item.modelName}」同款配方与参数载入工作台`);
   };
@@ -1862,6 +2036,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <AppContext.Provider
       value={{
         navPage,
+        professional,setProfessional,easySource,setEasySource,effectiveOutput,setEffectiveOutput,
+        language, setLanguage, cloudBusy, setCloudBusy, extraDrive, setExtraDrive,
+        refreshRuntime: async () => { await readRuntimeStatus(); },
         setNavPage,
         backendMode,
         setBackendMode,
@@ -1889,7 +2066,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setVerifyDrawerTarget({ modelId, variantId });
           const alreadyVerifying =
             verifyingTarget?.modelId === modelId && verifyingTarget?.variantId === variantId;
-          if (backendMode === 'live' && colab.state === 'connected' && !alreadyVerifying) {
+          const transferring=downloadProgress?.active && downloadProgress.modelId===modelId && downloadProgress.variantId===variantId;
+          if (backendMode === 'live' && colab.state === 'connected' && !alreadyVerifying && !transferring) {
             void verifyVariant(modelId, variantId).catch((err) =>
               showToast('danger', `校验失败：${(err as Error).message}`)
             );
@@ -1918,16 +2096,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         switchingModel,
         pipeline,
         downloadProgress,
-        jobs,
+        jobs, queue, changeQueue, changeGallery, stitch, redraw,
         gallery,
         logs,
         connectionProgress,
+        connectionFailure,
         toast,
         dismissToast: () => setToast(null),
         selectGpuTier,
         connectColab,
         disconnectColab,
         retryConnectColab,
+        replaceIdleGpu,
         cancellingConnection,
         preparingEnv,
         autoConnectAndPrepare,
@@ -1935,6 +2115,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         loginGoogle: (method, switchFirst) => runAuth(switchFirst ? 'switch' : 'login',method),
         logoutGoogle: () => runAuth('logout'),
         switchModel,
+        importWorkflow,
         verifyVariant,
         startDownload,
         startDeploy,

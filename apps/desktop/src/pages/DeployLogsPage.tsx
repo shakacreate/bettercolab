@@ -144,7 +144,7 @@ export const DeployLogsPage: React.FC = () => {
                     className={`text-[13px] leading-snug md:min-h-[36px] ${privacyBlur && stage.message ? 'privacy-blur' : ''}`}
                     style={{ color: 'var(--text-secondary)' }}
                   >
-                    {stage.message ?? '排队等待上一阶段完成'}
+                    {stage.message ?? ({done:'已完成',pending:'等待上一阶段完成',running:'正在执行',blocked:'等待处理',error:'执行失败'})[stage.status]}
                   </div>
 
                   {stage.durationMs !== undefined && (

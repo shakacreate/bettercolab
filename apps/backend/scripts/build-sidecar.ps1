@@ -45,6 +45,8 @@ try {
         '--add-data', "$(Join-Path $backend 'src/bettercolab_backend/cleanup.py');bettercolab_backend",
         '--add-data', "$(Join-Path $backend 'src/bettercolab_backend/downloader.py');bettercolab_backend",
         '--add-data', "$(Join-Path $backend 'src/bettercolab_backend/native_worker.py');bettercolab_backend",
+        '--add-data', "$(Join-Path $backend 'src/bettercolab_backend/cloud_worker.py');bettercolab_backend",
+        '--add-data', "$(Join-Path $backend 'src/bettercolab_backend/output_worker.py');bettercolab_backend",
         (Join-Path $PSScriptRoot "sidecar_entry.py")
     )
     & $Python -m PyInstaller @pyi
@@ -54,6 +56,8 @@ try {
     if ($CopyToTauri) {
         $binaries = Join-Path $root "apps/desktop/src-tauri/binaries"
         New-Item -ItemType Directory -Path $binaries -Force | Out-Null
+        & $Python (Join-Path $PSScriptRoot "stage_runtime.py") $binaries
+        if ($LASTEXITCODE -ne 0) { throw "Runtime staging failed" }
         Copy-Item -LiteralPath $exe -Destination (Join-Path $binaries "$name.exe")
     }
     Get-FileHash -Algorithm SHA256 -LiteralPath $exe

@@ -67,7 +67,7 @@ def _paths(folder, variant):
                 or ("sha256" in spec and not re.fullmatch(r"[a-fA-F0-9]{64}", spec["sha256"]))):
             raise ValueError("invalid or duplicate manifest entry")
         path = folder.joinpath(*parts)
-        if any(p.is_symlink() for p in path.parents):
+        if any(p.is_symlink() or getattr(p, "is_junction", lambda: False)() for p in path.parents):
             raise ValueError("symbolic link in Drive directory")
         ids.add(spec["id"])
         seen.add(rel)

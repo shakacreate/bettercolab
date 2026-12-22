@@ -227,5 +227,25 @@ def download_weights(folder, manifest, variant, progress, opener=None, *, comple
     total = complete + sum(spec["sizeBytes"] for spec, _ in jobs)
     meter = _Meter(manifest, variant, progress, total, complete)
     on_verified = lambda spec, p: record_verified_file(folder, manifest, variant, spec, p)
-    for spec, path in jobs:
-        _download_one(spec, path, meter, opener or _open, on_verified=on_verified)
+    if str(folder) == "/content/BetterColab/fast-models" and len(jobs)>1:
+        from concurrent.futures import ThreadPoolExecutor
+        lock = threading.Lock()
+        positions = {}
+        def transfer(pair):
+            spec,path = pair
+            def report(event):
+                with lock:
+                    positions[str(path)] = spec["sizeBytes"] * event["filePercent"]/100
+                    event["overallPercent"] = min(100,round(100*(complete+sum(positions.values()))/total,3))
+                    event.pop("etaSeconds",None)
+                    progress(event)
+            def record(spec,path):
+                with lock:
+                    on_verified(spec,path)
+            own = _Meter(manifest,variant,report,spec["sizeBytes"],0)
+            _download_one(spec,path,own,opener or _open,on_verified=record)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(transfer,jobs))
+    else:
+        for spec, path in jobs:
+            _download_one(spec, path, meter, opener or _open, on_verified=on_verified)

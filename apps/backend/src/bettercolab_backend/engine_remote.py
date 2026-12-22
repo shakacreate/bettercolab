@@ -14,7 +14,7 @@ def _vram_mib():
 """
 
 
-def start(root, session, manifest, variant, models_root, port):
+def start(root, session, manifest, variant, models_root, port, *, panel_drive=False, t4_trial=False):
     native = manifest["pinnedEnv"]["engine"] != "comfyui"
     source = SOURCE if native else ""
     files = [f["driveRelativePath"] for f in variant["files"]]
@@ -35,9 +35,27 @@ def _launch():
     if not py.is_file() or not repo.is_dir():
         raise FileNotFoundError('pinned runtime missing')
     with socket.socket() as s:
-        s.bind(('127.0.0.1', cfg['port']))
+        # The just-verified loopback probe may still have a TIME_WAIT socket.
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(('127.0.0.1', cfg['port']))
+        except OSError as exc:
+            import errno
+            if exc.errno != errno.EADDRINUSE:
+                raise
+            print('BC_PORT_BUSY', flush=True)
+            return
     folder = Path(cfg['output'])
-    folder.mkdir(parents=True, exist_ok=False)
+    if {panel_drive!r}:
+        storage=Path('/content/drive/MyDrive/BetterColab/outputs/ComfyUI')
+        if not os.path.ismount('/content/drive') or storage.resolve()!=storage:
+            raise RuntimeError("Drive output unavailable")
+        dest=storage/{session!r}
+        dest.mkdir(parents=True,exist_ok=False)
+        run.mkdir(parents=True,exist_ok=False)
+        folder.symlink_to(dest,target_is_directory=True)
+    else:
+        folder.mkdir(parents=True, exist_ok=False)
     if {native!r}:
         weights = Path(cfg['weights'])
         weights.mkdir()
@@ -60,6 +78,8 @@ def _launch():
     else:
         args = [str(py),'main.py','--listen','127.0.0.1','--port',str(cfg['port']),
                 '--output-directory',str(folder),'--disable-auto-launch']
+        if {t4_trial!r}:
+            args.extend(['--disable-dynamic-vram','--lowvram','--cpu-vae','--disable-pinned-memory'])
     baseline = _vram_mib()
     with (run / 'engine.log').open('ab') as log:
         proc = subprocess.Popen(args, cwd=repo, stdin=subprocess.DEVNULL, stdout=log,
@@ -134,7 +154,7 @@ _shutdown()
 def backup(source, output, destination):
     return f"""
 from pathlib import Path
-import os, shutil
+import hashlib, os, shutil
 def _backup():
     src, dest = Path({source!r}), Path({destination!r})
     out = Path({output!r})
@@ -150,8 +170,11 @@ def _backup():
         raise FileExistsError('refusing to replace existing output')
     with tmp.open('xb') as target:
         try:
+            digest = hashlib.sha256()
             with src.open('rb') as stream:
-                shutil.copyfileobj(stream, target, 1 << 20)
+                for block in iter(lambda:stream.read(1<<20),b''):
+                    target.write(block)
+                    digest.update(block)
             target.flush()
             os.fsync(target.fileno())
         except BaseException:
@@ -161,9 +184,27 @@ def _backup():
         size = src.stat().st_size
         if not size or tmp.stat().st_size != size:
             raise RuntimeError('backup size mismatch')
+        actual = hashlib.sha256()
+        with tmp.open('rb') as saved:
+            for block in iter(lambda:saved.read(1<<20),b''):
+                actual.update(block)
+        if actual.digest()!=digest.digest():
+            raise RuntimeError('backup checksum mismatch')
         os.replace(tmp, dest)
     finally:
         tmp.unlink(missing_ok=True)
     print('BC_BACKUP',size,flush=True)
 _backup()
+"""
+
+
+def probe(pid):
+    return alive(pid) + """
+import urllib.request
+try:
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+            'http://127.0.0.1:8188/system_stats', timeout=5) as response:
+        print('BC_HTTP',response.status)
+except OSError:
+    print('BC_BUSY')
 """

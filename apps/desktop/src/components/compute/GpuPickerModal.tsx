@@ -15,6 +15,7 @@ export const GpuPickerModal: React.FC = () => {
     config,
     backendMode,
     selectGpuTier,
+    replaceIdleGpu, jobs, queue, switchingModel, preparingEnv, pipeline, downloadProgress, verifyingTarget,
     retryConnectColab,
     autoFallbackGpu,
     setAutoFallbackGpu,
@@ -25,23 +26,29 @@ export const GpuPickerModal: React.FC = () => {
   const preferred = colab.state === 'connected' ? colab.gpuTier : config.preferredGpuTier;
   const currentGpu = (preferred === 'AUTO' ? 'A100_40G' : preferred) as ConcreteGpuTier;
   const [draftTier, setDraftTier] = useState<ConcreteGpuTier>(currentGpu);
+  const [confirmTier, setConfirmTier] = useState<ConcreteGpuTier | null>(null);
 
   useEffect(() => {
     if (gpuPickerOpen) {
       setDraftTier(currentGpu);
+      setConfirmTier(null);
     }
   }, [gpuPickerOpen, currentGpu]);
 
   if (!gpuPickerOpen) return null;
 
   const isConnected = colab.state === 'connected';
+  const replacing = isConnected && backendMode === 'live' && currentGpu !== draftTier;
+  const busy = preparingEnv || switchingModel || pipeline.overallStatus === 'running' ||
+    Boolean(downloadProgress || verifyingTarget || queue.releasing || queue.pending.length || queue.recovery) ||
+    jobs.some(j => ['queued','running','downloading_result'].includes(j.status));
   const fallbackQueue = buildFallbackGpuQueue(draftTier, activeVariant.minVramGb);
 
-  const handleConfirm = async (alsoConnect: boolean) => {
+  const handleConfirm = async (alsoConnect: boolean, onlyConnect = false) => {
     selectGpuTier(draftTier);
     setGpuPickerOpen(false);
     if (alsoConnect) {
-      await retryConnectColab(draftTier);
+      await retryConnectColab(draftTier, onlyConnect);
     }
   };
 
@@ -105,7 +112,7 @@ export const GpuPickerModal: React.FC = () => {
               <button
                 key={tier}
                 type="button"
-                onClick={() => setDraftTier(tier)}
+                onClick={() => {setDraftTier(tier); setConfirmTier(null);}}
                 className="text-left rounded-[22px] border-2 p-4 flex flex-col gap-3 transition-all hover:shadow-[var(--shadow-sm)]"
                 style={{
                   backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-canvas)',
@@ -204,23 +211,23 @@ export const GpuPickerModal: React.FC = () => {
         >
           <div className="min-w-0">
             <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-              当前显卡缺货或 503 时自动顺延备选卡
+              {draftTier === 'T4' ? 'T4 仅尝试标准实例，实际费率由 Google 决定' : '明确缺卡且尚未分配时自动顺延备选卡'}
             </div>
             <div className="text-[12px] truncate" style={{ color: 'var(--text-muted)' }}>
-              {autoFallbackGpu
+              {draftTier === 'T4' ? '不自动切换至其他卡。选择 T4 不保证免费。' : autoFallbackGpu
                 ? `顺延队列：${fallbackQueue.map((t) => GPU_TIER_SPECS[t].shortName).join(' → ')}（自动跳过显存不足，绝不降级 CPU）`
-                : '仅尝试当前所选单一显卡，遇到无卡或 503 时直接停止'}
+                : '只申请所选显卡。分配超时后核对实例和费率，确认未分配才重试一次。'}
             </div>
           </div>
           <label className="inline-flex items-center gap-2 shrink-0 cursor-pointer select-none">
             <input
               type="checkbox"
-              checked={autoFallbackGpu}
+              disabled={draftTier === 'T4'} checked={draftTier !== 'T4' && autoFallbackGpu}
               onChange={(e) => setAutoFallbackGpu(e.target.checked)}
               className="w-4 h-4 accent-[var(--accent)]"
             />
             <span className="text-[13px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-              {autoFallbackGpu ? '已开启' : '已关闭'}
+              {draftTier !== 'T4' && autoFallbackGpu ? '已开启' : '已关闭'}
             </span>
           </label>
         </div>
@@ -244,15 +251,27 @@ export const GpuPickerModal: React.FC = () => {
               取消
             </button>
 
+            {replacing && <button type="button" disabled={busy} className="text-[13px] rounded-full border px-3 py-2 disabled:opacity-60"
+              style={{color:'var(--danger)', borderColor:'var(--danger-border)'}}
+              onClick={() => {
+                if (confirmTier !== draftTier) {setConfirmTier(draftTier); return;}
+                setGpuPickerOpen(false);
+                void replaceIdleGpu(draftTier);
+              }}>
+              {busy ? '任务结束后可换卡' : confirmTier === draftTier
+                ? '确认释放旧卡，新卡可能无货' : '释放当前卡并连接 ' + GPU_TIER_SPECS[draftTier].shortName}
+            </button>}
+            {!isConnected && <button type="button" className="text-xs" disabled={colab.state === 'connecting' || preparingEnv}
+              onClick={() => handleConfirm(true, true)}>仅连卡（不加载模型）</button>}
             <button
               type="button"
-              disabled={colab.state === 'connecting'}
+              disabled={colab.state === 'connecting' || preparingEnv}
               onClick={() => handleConfirm(!isConnected)}
               className="inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-[14px] font-semibold text-white shadow-sm transition-colors"
               style={{ backgroundColor: 'var(--accent)' }}
             >
               <Zap className="w-4 h-4" />
-              <span>{colab.state === 'connecting' ? '请先取消正在进行的连接' : isConnected ? (backendMode === 'live' ? '保存下次连接的卡型' : '确认切换此算力卡') : '选择并立即连接显卡'}</span>
+              <span>{colab.state === 'connecting' ? '请先取消正在进行的连接' : isConnected ? (backendMode === 'live' ? '保存下次连接的卡型' : '确认切换此算力卡') : '连接显卡并准备可用引擎'}</span>
             </button>
           </div>
         </div>

@@ -164,7 +164,7 @@
                 "label": { "type": "string" },
                 "type": {
                   "type": "string",
-                  "enum": ["textarea", "text", "image", "audio", "select", "slider", "number", "switch"]
+                  "enum": ["textarea", "text", "image", "audio", "video", "select", "slider", "number", "switch"]
                 },
                 "required": { "type": "boolean" },
                 "placeholder": { "type": "string" },

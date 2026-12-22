@@ -4,11 +4,19 @@ from __future__ import annotations
 
 import os
 import sys
-import tempfile
+import secrets
 from pathlib import Path
 from threading import RLock
 
 from .models import AppConfig, AppConfigPatch
+
+
+def exclusive_temp(folder: Path, prefix: str, suffix: str):
+    """One exclusive create. Windows may report W_OK even when writes are denied."""
+    # NamedTemporaryFile can interpret access denied as a filename collision and
+    # spin TMP_MAX times. Never unlink a file we did not successfully create.
+    path = folder / f"{prefix}{secrets.token_hex(4)}{suffix}"
+    return open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
 
 
 def resolve_shared(root: Path | str | None = None) -> Path:
@@ -30,10 +38,76 @@ def resolve_shared(root: Path | str | None = None) -> Path:
     raise RuntimeError("BetterColab contract files are missing; expected shared/schemas/openapi.yaml")
 
 
+def work_dirs(state):
+    """Separate operational metadata from user preferences and credentials."""
+    state = Path(state)
+    if os.name == "nt" and state == Path.home() / ".bettercolab":
+        local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
+        if local.is_absolute():
+            yield local / "BetterColab" / "State"
+        from .gallery_manager import desktop_exports
+        legacy = desktop_exports(state)
+        if legacy:
+            yield legacy.parent / "State"
+    yield state
+
+
+def io_path(path):
+    """Use Win32 extended paths before a generated filename or trash path exceeds MAX_PATH."""
+    path = Path(path).expanduser()
+    if os.name == "nt" and path.is_absolute() and len(str(path)) >= 105 and len(path.drive) == 2:
+        return Path("\\\\?\\" + os.path.normpath(str(path)))
+    return path
+
+
+def display_path(path):
+    value = str(path)
+    if os.name == "nt" and value.startswith("\\\\?\\") and value[5:7] == ":\\":
+        return value[4:]
+    return value
+
+
+def probe_dir(folder):
+    folder = io_path(folder)
+    phase = "创建目录"
+    try:
+        folder.mkdir(mode=0o700, exist_ok=True, parents=True)
+        if folder.is_symlink() or folder.resolve() != folder.absolute():
+            raise ValueError("目录链接")
+        phase = "创建临时目录"
+        stage = folder / (".bc-check-" + secrets.token_hex(8))
+        stage.mkdir(mode=0o700)
+        part, final = stage / "part", stage / "final"
+        try:
+            phase = "写入"
+            with part.open("xb") as f:
+                f.write(b"BC")
+                f.flush()
+                os.fsync(f.fileno())
+            phase = "改名"
+            part.rename(final)
+            phase = "读回"
+            if final.read_bytes() != b"BC":
+                raise OSError("readback")
+            phase = "清理"
+        finally:
+            part.unlink(missing_ok=True)
+            final.unlink(missing_ok=True)
+            stage.rmdir()
+    except (OSError, ValueError) as e:
+        return f"{phase} · {type(e).__name__} {getattr(e,'winerror',None) or getattr(e,'errno','')}"
+
+
 class ConfigStore:
     def __init__(self, state_dir: Path | str, defaults: AppConfig | None = None) -> None:
         self.state_dir = Path(state_dir).expanduser()
         self.path = self.state_dir / "config.json"
+        for folder in work_dirs(self.state_dir):
+            preference = folder / "preferences.json"
+            if (folder != self.state_dir and preference.is_file() and not preference.is_symlink()
+                    and folder.resolve() == folder.absolute() and
+                    (not self.path.exists() or preference.stat().st_mtime_ns > self.path.stat().st_mtime_ns)):
+                self.path = preference
         self._lock = RLock()
         self._defaults = defaults or AppConfig(
             driveModelsRoot="/content/drive/MyDrive/BetterColab/models",
@@ -80,18 +154,29 @@ class ConfigStore:
                 self._current.model_dump() | changes.model_dump(exclude_unset=True)
             )
             self._validate_settings(candidate)
-            self.state_dir.mkdir(parents=True, exist_ok=True)
-            name: str | None = None
-            try:
-                with tempfile.NamedTemporaryFile(dir=self.state_dir, prefix=".config-", suffix=".tmp", delete=False) as handle:
-                    name = handle.name
-                    handle.write(candidate.model_dump_json(indent=2).encode("utf-8"))
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                os.replace(name, self.path)
-            finally:
-                if name is not None:
-                    Path(name).unlink(missing_ok=True)
+            paths = [self.path] + [folder / "preferences.json" for folder in work_dirs(self.state_dir)
+                                   if folder != self.state_dir and folder != self.path.parent]
+            for i, path in enumerate(paths):
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    if path.is_symlink() or path.parent.resolve() != path.parent.absolute():
+                        raise PermissionError("配置路径不能为外部链接。")
+                    name = None
+                    try:
+                        with exclusive_temp(path.parent, ".config-", ".tmp") as handle:
+                            name = handle.name
+                            handle.write(candidate.model_dump_json(indent=2).encode("utf-8"))
+                            handle.flush()
+                            os.fsync(handle.fileno())
+                        os.replace(name, path)
+                    finally:
+                        if name is not None:
+                            Path(name).unlink(missing_ok=True)
+                    self.path = path
+                    break
+                except OSError:
+                    if i == len(paths) - 1:
+                        raise
             self._current = candidate
             return candidate.model_copy(deep=True)
 
@@ -102,7 +187,7 @@ class ConfigStore:
         with self._lock:
             if _overlaps(self.path, Path(self._current.localOutputDir).expanduser()):
                 raise ValueError("配置文件与作品目录重叠，已阻止重置。")
-            with _leaf(self.state_dir, create=True):
+            with _leaf(self.path.parent, create=True):
                 try:
                     st = self.path.lstat()
                 except FileNotFoundError:

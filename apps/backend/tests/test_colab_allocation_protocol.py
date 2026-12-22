@@ -178,13 +178,18 @@ def test_invalid_proxy_after_allocation_releases_only_confirmed_endpoint(tmp_pat
     asyncio.run(run())
 
 
-def test_503s_bound_retry_and_keep_first_diagnostic_if_reconciliation_fails(tmp_path):
+def test_503s_bound_retry_and_keep_first_diagnostic_if_reconciliation_fails(tmp_path, monkeypatch):
+    monkeypatch.setenv("BETTERCOLAB_UNCERTAIN_GRACE", "0.01")
     async def run():
         for fail_get in (False, True):
             steps, logs = [], []
             async def log(s): logs.append(s)
             def handler(req):
                 steps.append(req.method)
+                if req.url.path.endswith("/ccu-info"):
+                    return response(200, CCU)
+                if req.url.path.endswith("/assignments"):
+                    return response(200, {"assignments": []})
                 if req.method == "GET":
                     if len(steps) > 1 and fail_get:
                         return response(401, {"message":SECRET})
@@ -781,10 +786,16 @@ def test_drive_browser_failure_is_private(tmp_path, uri):
 
 
 @pytest.mark.parametrize("gpu,accel", [("A100_40G", "A100"), ("L4", "L4")])
-def test_repeated_empty_503_actionable_only_after_reconciliation(tmp_path, gpu, accel):
+def test_repeated_empty_503_actionable_only_after_reconciliation(tmp_path, gpu, accel, monkeypatch):
+    monkeypatch.setenv("BETTERCOLAB_UNCERTAIN_GRACE", "0.01")
     calls = []
+    checks = []
 
     def handle(req):
+        if req.url.path.endswith(("/ccu-info", "/assignments")):
+            assert req.method == "GET"
+            checks.append(req.url.path)
+            return response(200, CCU if req.url.path.endswith("/ccu-info") else {"assignments": []})
         calls.append((req.method, req.url.params["nbh"]))
         assert req.url.params["accelerator"] == accel and "shape" not in req.url.params
         return response(200, {"token": SECRET}) if req.method == "GET" else httpx.Response(503)
@@ -794,11 +805,12 @@ def test_repeated_empty_503_actionable_only_after_reconciliation(tmp_path, gpu, 
             p = ColabProvider(Auth(), tmp_path, client=client)
             with pytest.raises(ProviderError) as exc:
                 await p._allocate(gpu, False)
-            assert [m for m, _ in calls] == ["GET", "POST", "GET", "POST", "GET"]
+            assert [m for m, _ in calls] == ["GET", "POST", "GET", "GET", "POST", "GET", "GET"]
+            assert checks == ["/tun/m/ccu-info", "/tun/m/assignments"] * 2
             assert len({nbh for _, nbh in calls}) == 1
             assert exc.value.status_code == 503 and SECRET not in str(exc.value)
-            assert all(s in str(exc.value) for s in ("连续两次 HTTP 503", "管理会话",
-                                                    "colab.research.google.com", "释放", "T4", "网络出口"))
+            assert all(s in str(exc.value) for s in ("连续两次 HTTP 503", "0 个实例", "0 CU/小时", "无需重置"))
+            assert p._pending_request is p._owned_endpoint is p._uncertain_until is None
 
     asyncio.run(run())
 
@@ -904,7 +916,7 @@ def test_connect_retries_transient_initial_telemetry_without_releasing(tmp_path,
     asyncio.run(run())
 
 
-def test_execute_evicts_telemetry_kernel_on_timeout_and_refreshes_on_401(tmp_path, monkeypatch):
+def test_execute_reuses_telemetry_kernel_on_timeout_and_refreshes_on_401(tmp_path, monkeypatch):
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
     from websockets.exceptions import InvalidStatus
@@ -929,7 +941,7 @@ def test_execute_evicts_telemetry_kernel_on_timeout_and_refreshes_on_401(tmp_pat
             monkeypatch.setattr(mod, "ws_connect", slow_ws)
             with pytest.raises(mod._KernelNotReady):
                 await p._execute("print(1)", slot="telemetry", timeout=0.05)
-            assert "telemetry" not in p._kernel_ids
+            assert p._kernel_ids["telemetry"] == "stale-telemetry-kid"
 
             ws_calls = []
 
@@ -1211,3 +1223,109 @@ def test_verify_rejects_when_runtime_not_connected(tmp_path):
         assert resp.status_code == 409
         assert "请先等待 Colab 实例完成连接" in resp.json()["detail"]
         assert not run_calls
+
+@pytest.mark.parametrize("outcome", ["empty", "late", "foreign", "busy", "bad-count", "unknown", "mismatch"])
+def test_slow_503_rechecks_original_and_retries_only_if_empty(tmp_path, monkeypatch, outcome):
+    monkeypatch.setattr("bettercolab_backend.provider._ASSIGN_BACKOFF", (0, 0, 0))
+    from bettercolab_backend.provider import AllocationEmpty
+    monkeypatch.setattr("bettercolab_backend.provider._SLOW_ASSIGN_SECONDS", 0)
+    monkeypatch.setenv("BETTERCOLAB_UNCERTAIN_GRACE", "0.01")
+    calls = []
+    def handle(req):
+        path = req.url.path
+        if path.endswith("/ccu-info"):
+            assert req.method == "GET"
+            if outcome == "unknown":
+                return httpx.Response(503)
+            return response(200, dict(CCU, consumptionRateHourly=2 if outcome == "busy" else 0,
+                                      assignmentsCount="?" if outcome == "bad-count" else 0))
+        if path.endswith("/assignments"):
+            assert req.method == "GET"
+            return response(200, {"assignments": [{"endpoint": "someone-else"}] if outcome == "foreign" else []})
+        assert path == "/tun/m/assign" and req.url.params["accelerator"] == "L4"
+        calls.append((req.method, req.url.params["nbh"]))
+        if req.method == "POST":
+            return httpx.Response(503)
+        if len(calls) == 4 and outcome in ("late", "mismatch"):
+            return response(200, dict(ENDPOINT, nbh=calls[0][1] if outcome == "late" else "another"))
+        return response(200, {"token": SECRET})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            p = ColabProvider(Auth(), tmp_path, client=client)
+            if outcome == "late":
+                assert (await p._allocate("L4", False)).endpoint == p._owned_endpoint == "our-endpoint"
+            else:
+                with pytest.raises(ProviderError) as err:
+                    await p._allocate("L4", False)
+                assert isinstance(err.value, AllocationEmpty) == (outcome == "empty")
+                assert (p._pending_request is None) == (outcome == "empty")
+                assert p._owned_endpoint is None and SECRET not in str(err.value)
+            assert sum(m == "POST" for m, _ in calls) == (4 if outcome == "empty" else 1)
+            assert len({n for _, n in calls}) == 1
+    asyncio.run(run())
+
+
+def test_slow_503_reconnect_without_reset_after_cloud_check(tmp_path, monkeypatch):
+    monkeypatch.setattr("bettercolab_backend.provider._ASSIGN_BACKOFF", (0, 0, 0))
+    from bettercolab_backend.config import ConfigStore
+    from bettercolab_backend.colab_runtime import RuntimeManager
+    from bettercolab_backend.ws_hub import EventHub
+    from bettercolab_backend.provider import AllocationEmpty
+    monkeypatch.setattr("bettercolab_backend.provider._SLOW_ASSIGN_SECONDS", 0)
+    monkeypatch.setattr("bettercolab_backend.provider.runtime_tools.executable", lambda x: x)
+    monkeypatch.setenv("BETTERCOLAB_UNCERTAIN_GRACE", "0.01")
+    posts = []
+    def handle(req):
+        if req.method == "POST":
+            assert req.url.path == "/tun/m/assign"
+            posts.append(req.url.params["nbh"])
+            return httpx.Response(503)
+        if req.url.path.endswith("/ccu-info"):
+            return response(200, CCU)
+        if req.url.path.endswith("/assignments"):
+            return response(200, {"assignments": []})
+        return response(200, {"token": SECRET})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            p = ColabProvider(Auth(), tmp_path, client=client)
+            manager = RuntimeManager(p, ConfigStore(tmp_path), EventHub())
+            async with manager.hub.subscribe() as events:
+                for _ in range(2):
+                    with pytest.raises(AllocationEmpty):
+                        await manager.connect("L4")
+                    assert manager._snapshot()["state"] == "disconnected"
+                    assert p._pending_request is None
+                updates = [events.get_nowait() for _ in range(events.qsize())]
+                assert any(e["type"] == "telemetry.tick" and e["payload"]["state"] == "disconnected"
+                           for e in updates)
+            assert len(set(posts)) == 2 and posts == [posts[0]] * 4 + [posts[4]] * 4
+    asyncio.run(run())
+
+
+def test_cancel_slow_503_keeps_original_for_cleanup(tmp_path, monkeypatch):
+    monkeypatch.setattr("bettercolab_backend.provider._SLOW_ASSIGN_SECONDS", 0)
+    async def run():
+        poll = asyncio.Event()
+        async def progress(message):
+            if "迟到" in message:
+                poll.set()
+                await asyncio.Event().wait()
+        seen = []
+        def handle(req):
+            seen.append((req.method, req.url.params["nbh"]))
+            return httpx.Response(503) if req.method == "POST" else response(200, {"token": SECRET})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            p = ColabProvider(Auth(), tmp_path, client=client)
+            p.set_observers(progress=progress)
+            task = asyncio.create_task(p._allocate("L4", False))
+            await asyncio.wait_for(poll.wait(), 2)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            with pytest.raises(ProviderError, match="尚未确认"):
+                await p.disconnect()
+            assert p._pending_request["nbh"] == seen[0][1]
+            assert [m for m, _ in seen] == ["GET", "POST", "GET", "GET"]
+    asyncio.run(run())

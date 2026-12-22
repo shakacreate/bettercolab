@@ -15,6 +15,7 @@
         "verify.result",
         "model.switched",
         "model.uninstalled",
+        "queue.updated",
         "job.progress",
         "job.completed",
         "job.failed",
@@ -26,6 +27,21 @@
   },
   "allOf": [
     {
+      "if": { "properties": { "type": { "const": "queue.updated" } } },
+      "then": { "properties": { "payload": {
+        "type": "object", "additionalProperties": false,
+        "required": ["paused", "pauseOnError", "autoDisconnect", "pending", "releasing"],
+        "properties": {
+          "paused": { "type": "boolean" },
+          "pauseOnError": { "type": "boolean" },
+          "autoDisconnect": { "type": "boolean" },
+          "recovery": { "type": "string" },
+          "releasing": { "type": "boolean" },
+          "pending": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+        }
+      } } }
+    },
+    {
       "if": { "properties": { "type": { "const": "telemetry.tick" } } },
       "then": {
         "properties": {
@@ -33,7 +49,9 @@
             "type": "object",
             "required": ["vramUsedGb", "vramTotalGb", "ramUsedGb", "ramTotalGb", "driveUsedGb", "driveTotalGb", "cuRemaining", "idleRemainingSeconds"],
             "properties": {
+              "activeSource": { "enum": ["drive", "hf"] },
               "vramUsedGb": { "type": "number" },
+              "gpuUtilization": { "type": "integer", "minimum": 0, "maximum": 100 },
               "vramTotalGb": { "type": "number" },
               "ramUsedGb": { "type": "number" },
               "ramTotalGb": { "type": "number" },

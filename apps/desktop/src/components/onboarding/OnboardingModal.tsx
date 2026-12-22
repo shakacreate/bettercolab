@@ -308,10 +308,10 @@ export const OnboardingModal: React.FC = () => {
                   className="rounded-xl border px-3 py-2 text-[14px] font-semibold"
                   style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
                 >
-                  <option value={15}>15 分钟</option>
-                  <option value={30}>30 分钟（推荐）</option>
-                  <option value={60}>60 分钟</option>
-                </select>
+                  {![5, 10, 20, 30].includes(config.idleTimeoutMinutes) &&
+                  <option value={config.idleTimeoutMinutes} disabled>{config.idleTimeoutMinutes} 分钟（原设置）</option>}
+                {[5, 10, 20, 30].map(n => <option key={n} value={n}>{n} 分钟</option>)}
+              </select>
               </div>
             </div>
           )}
@@ -352,7 +352,7 @@ export const OnboardingModal: React.FC = () => {
                             color: report?.passed ? 'var(--ok)' : 'var(--text-muted)'
                           }}
                         >
-                          {report?.passed ? '权重已就绪' : '需先下权重'}
+                          {!report ? '待校验' : report.passed ? '权重已就绪' : '需补齐权重'}
                         </span>
                       </div>
                       <div className="text-[15px] font-semibold leading-snug" style={{ color: 'var(--text-primary)' }}>
