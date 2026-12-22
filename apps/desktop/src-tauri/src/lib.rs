@@ -181,6 +181,8 @@ fn get_oauth_config_dir(app: tauri::AppHandle) -> Result<String, String> {
 fn exit_application(app: tauri::AppHandle) -> Result<(), String> {
     if ACTIVE_JOB.load(std::sync::atomic::Ordering::Acquire) {
         lifecycle(&app, "exit-blocked-active");
+        // 仅桌面窗口支持从最小化恢复；Android 保持任务保护并返回同一错误。
+        #[cfg(not(target_os = "android"))]
         if let Some(window) = app.get_webview_window("main") {
             let _ = window.unminimize();
             let _ = window.show();

@@ -2,12 +2,14 @@
 import asyncio
 import base64
 import hashlib
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import json
 import pytest
 from bettercolab_backend import panels, cloud_worker, deployer, engine_remote
+from bettercolab_backend.config import display_path, io_path
 from bettercolab_backend.gallery_manager import GalleryManager, Artifact, DriveDownload
 from bettercolab_backend.models import GenerationJob
 from bettercolab_backend.service import BetterColabService, MaintenanceConflict
@@ -31,8 +33,13 @@ def setup(tmp_path):
 
 def deny(monkeypatch,roots):
     original=Path.mkdir
+    def key(path):
+        # GalleryManager uses io_path()/resolve(); mirror both sides of the denial
+        # comparison so Windows extended-length roots still match on CI.
+        return os.path.normcase(display_path(io_path(path).resolve()))
+    blocked={key(root) for root in roots}
     def create(path,*args,**kwargs):
-        if path.parent in roots and path.name.startswith(".bc-export-"):
+        if path.name.startswith(".bc-export-") and key(path.parent) in blocked:
             raise PermissionError(13,"test")
         return original(path,*args,**kwargs)
     monkeypatch.setattr(Path,"mkdir",create)
