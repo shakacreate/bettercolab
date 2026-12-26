@@ -71,6 +71,8 @@ def test_vm_executor_posts_one_canonical_uuid(tmp_path,monkeypatch,outcome):
     payload={"client_id":cfg["job"],"prompt_id":cloud_jobs.ticket(cfg["job"]),"prompt":{}}
     try:
         output_worker.execute(cfg,payload,port=server.server_port,drive=tmp_path/"drive")
+        with pytest.raises(FileExistsError):
+            output_worker.execute(cfg,payload,port=server.server_port,drive=tmp_path/"drive")
         assert len(Handler.posts)==1
         assert Handler.posts[0]["prompt_id"]==cloud_jobs.ticket(cfg["job"])
         assert str(UUID(hex=cfg["job"]))==Handler.posts[0]["prompt_id"]

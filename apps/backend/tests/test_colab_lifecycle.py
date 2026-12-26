@@ -52,6 +52,38 @@ class SlowAllocation:
         self.owned.discard("ours")
 
 
+@pytest.mark.parametrize("state", ["error", "connected"])
+def test_desktop_stop_does_not_request_cloud_release(state):
+    async def scenario():
+        p = SlowAllocation()
+        p.released.set()
+        rm = runtime(p)
+        rm._state = state
+        await rm.stop(release=False)
+        assert p.stops == 0
+    asyncio.run(scenario())
+
+
+def test_desktop_pipe_signals_only_on_eof():
+    import os
+    import threading
+    from bettercolab_backend.main import _watch_desktop
+
+    read_fd, write_fd = os.pipe()
+    server = SimpleNamespace(should_exit=False)
+    thread = threading.Thread(target=_watch_desktop, args=(read_fd, server), daemon=True)
+    try:
+        thread.start()
+        os.write(write_fd, b"test")
+        thread.join(.05)
+        assert thread.is_alive() and not server.should_exit
+    finally:
+        os.close(write_fd)
+        thread.join(2)
+        os.close(read_fd)
+    assert server.should_exit and not thread.is_alive()
+
+
 def test_cancel_while_allocating_coalesces_disconnect_and_preserves_other_instance():
     async def scenario():
         p = SlowAllocation()

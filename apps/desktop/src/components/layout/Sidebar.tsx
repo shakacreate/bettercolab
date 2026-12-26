@@ -33,7 +33,7 @@ export const Sidebar: React.FC = () => {
           <rect width="32" height="32" rx="9" fill="url(#brand-fill)"/>
           <path fill="white" fillRule="evenodd" d="M9 6h9a5.3 5.3 0 0 1 3 9.7A5.6 5.6 0 0 1 18 26H9v-8l4.4-2.5v6.7h4.5a2.3 2.3 0 0 0 0-4.6h-3.4l6-3.5-7.1.1V10h4a2 2 0 0 1 0 4H9Z"/>
         </svg>
-        <strong>BetterColab</strong><span>1.4.0</span>
+        <strong>BetterColab</strong><span>1.4.1</span>
       </div>
       <nav aria-label="主导航">
         <p className="bc-eyebrow">工作区</p>

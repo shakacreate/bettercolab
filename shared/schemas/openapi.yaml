@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: BetterColab Local Backend API
-  version: 1.4.0
+  version: 1.4.1
   description: >
     BetterColab 本地控制端唯一 REST 契约。后端仅监听 127.0.0.1，
     所有实时进度、监控走势、校验结果和日志通过 /ws/events 推送。

@@ -121,6 +121,15 @@ def test_integration_receipt_dry_run_never_opens_network(fixture):
     assert not client.calls and not options.receipt_out.exists()
 
 
+def test_receipt_publish_never_overwrites_existing_proof(tmp_path):
+    target = tmp_path / "已有记录.json"
+    target.write_bytes(b"keep")
+    with pytest.raises(FileExistsError):
+        smoke._save_receipt(target, {"job": "second"})
+    assert target.read_bytes() == b"keep"
+    assert not list(tmp_path.glob(".receipt-*.tmp"))
+
+
 def test_integration_receipt_success_matches_manifest_and_artifact(fixture):
     options, client, manifest, artifact = fixture
     smoke.run(options)

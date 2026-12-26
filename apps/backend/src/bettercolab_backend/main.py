@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import sys
+import threading
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from inspect import isawaitable
@@ -37,7 +39,7 @@ from bettercolab_backend.models import (
 from bettercolab_backend.recipe_manager import RecipeManager, RecipeNotFound
 from bettercolab_backend.ws_hub import EventHub
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 _ORIGINS = (
@@ -94,6 +96,7 @@ def create_app(
     engine: Any = None,
     jobs: Any = None,
     catalog_path: Path | str | None = None,
+    desktop_sidecar: bool = False,
 ) -> FastAPI:
     from bettercolab_backend.auth import ProviderError
     from bettercolab_backend.deployer import GateError
@@ -137,7 +140,10 @@ def create_app(
             try:
                 await _optional_call(service, "shutdown")
             finally:
-                await _optional_call(runtime, "stop")
+                if desktop_sidecar:
+                    await runtime.stop(release=False)
+                else:
+                    await _optional_call(runtime, "stop")
 
     app = FastAPI(
         title="BetterColab Local Backend API", version=VERSION,
@@ -546,9 +552,20 @@ def _action_response(result: Any, success_code: int) -> Response:
     return Response(status_code=success_code)
 
 
+def _watch_desktop(pipe_fd: int, server: uvicorn.Server) -> None:
+    """The desktop owns the only writer. EOF means it is shutting down."""
+    try:
+        while os.read(pipe_fd, 256):
+            pass
+    except OSError:
+        pass  # Windows can report a broken pipe instead of EOF.
+    server.should_exit = True
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="BetterColab desktop sidecar (loopback only)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--desktop-stdin", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--check-storage", action="store_true", help="Probe local export and recovery storage and exit")
     args = parser.parse_args(argv)
     if args.check_storage:
@@ -561,7 +578,16 @@ def main(argv: list[str] | None = None) -> None:
         return
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
-    uvicorn.run(create_app(), host=HOST, port=args.port, access_log=False)
+    if args.desktop_stdin:
+        server = uvicorn.Server(uvicorn.Config(
+            create_app(desktop_sidecar=True), host=HOST, port=args.port,
+            access_log=False, timeout_graceful_shutdown=1,
+        ))
+        threading.Thread(target=_watch_desktop, args=(sys.stdin.fileno(), server),
+                         name="desktop-lifetime", daemon=True).start()
+        server.run()
+    else:
+        uvicorn.run(create_app(), host=HOST, port=args.port, access_log=False)
 
 
 if __name__ == "__main__":

@@ -249,7 +249,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bettercolab"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "bettercolab-core",
  "serde",
@@ -258,6 +258,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-bettercolab-google-auth",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

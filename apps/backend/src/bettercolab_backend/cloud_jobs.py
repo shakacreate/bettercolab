@@ -192,24 +192,34 @@ def _cancel_job():
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({{}}))
     base = 'http://127.0.0.1:8188'
     key = {key!r}
-    def present():
+    def position():
         with opener.open(base + '/queue', timeout=5) as r:
             q = json.load(r)
-        return any(x[1] == key for x in q['queue_running'] + q['queue_pending'])
-    if not present():
-        return
-    for url, data in (('/queue', {{'delete':[key]}}), ('/interrupt', {{'prompt_id':key}})):
+        for state in ('queue_running', 'queue_pending'):
+            if any(x[1] == key for x in q[state]):
+                return state
+        return None
+    def post(url, data):
         req = urllib.request.Request(base + url, data=json.dumps(data).encode(),
                                      headers={{'Content-Type':'application/json'}})
         with opener.open(req, timeout=5):
             pass
+    state = position()
+    if state is None:
+        return  # Absence before any action cannot confirm cancellation.
+    if state == 'queue_pending':
+        post('/queue', {{'delete':[key]}})
+        state = position()  # It could have started while the delete was in flight.
+    if state == 'queue_running':
+        post('/interrupt', {{'prompt_id':key}})
     for _ in range(20):
-        if not present():
+        if position() is None:
             print('BC_STOPPED',flush=True)
             return
         time.sleep(.5)
 _cancel_job()
 """
     reply = await adapter.runtime.provider.run(script, timeout=40)
+    adapter.check_session()
     if "BC_STOPPED" not in reply.splitlines():
         raise RuntimeError("尚未确认原任务停止，继续核对状态。")

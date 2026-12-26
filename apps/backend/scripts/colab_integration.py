@@ -130,9 +130,13 @@ def _save_receipt(path, receipt):
             staged.unlink(missing_ok=True)
             raise
     try:
-        # The file appears only when complete. Windows NTFS and ordinary Unix
-        # filesystems support this operation; fail rather than overwrite.
-        os.link(staged, path)
+        # Windows rename in the same directory never replaces a destination.
+        # Some Windows profiles permit renames but block hard links. POSIX
+        # rename can replace an existing file, so keep exclusive link there.
+        if os.name == "nt":
+            os.rename(staged, path)
+        else:
+            os.link(staged, path)
     finally:
         staged.unlink(missing_ok=True)
 

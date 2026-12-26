@@ -2,17 +2,12 @@ name: Build BetterColab Android APK
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*'
 
 jobs:
   build-android:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -158,17 +153,6 @@ jobs:
             "$APKSIGNER" verify --print-certs dist-apk/BetterColab-android-arm64.apk
           fi
           ls -lh dist-apk/BetterColab-android-arm64.apk
-
-      - name: Publish standalone Android APK to GitHub Release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG=$([ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ -n "${GITHUB_REF_NAME:-}" ] && echo "$GITHUB_REF_NAME" || echo "latest")
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "BetterColab Latest" --notes "直接点击下方安装包下载即可安装，无需解压压缩包。" --latest || true
-          fi
-          gh release upload "$TAG" dist-apk/BetterColab-android-arm64.apk --clobber
 
       - name: Upload BetterColab Android APK
         uses: actions/upload-artifact@v4

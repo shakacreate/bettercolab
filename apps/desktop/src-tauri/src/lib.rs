@@ -2,8 +2,13 @@ mod media_input;
 mod native_shell;
 #[cfg(target_os = "windows")]
 mod window_paths;
+#[cfg(windows)]
+mod windows_sidecar;
+#[cfg(windows)]
+use windows_sidecar::Sidecar;
 use std::path::Path;
-use std::process::Child;
+#[cfg(not(windows))]
+use std::process::Child as Sidecar;
 #[cfg(not(target_os = "android"))]
 use std::process::Command;
 use std::sync::Mutex;
@@ -21,7 +26,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-// 生成期间点击关闭只最小化，保留任务和回传通道。托盘仍可明确退出。
+// 活跃期间关闭只最小化，托盘退出也须先确认任务和实例已结束。
 static ACTIVE_JOB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[tauri::command]
@@ -47,7 +52,7 @@ fn lifecycle(_app: &tauri::AppHandle, event: &'static str) {
     }
 }
 
-struct SidecarState(Mutex<Option<Child>>);
+struct SidecarState(Mutex<Option<Sidecar>>);
 struct EmbeddedServerState(Mutex<Option<bettercolab_core::ServerHandle>>);
 
 /// 获取默认本地回环后端地址（支持环境变量覆盖）
@@ -191,39 +196,43 @@ fn exit_application(app: tauri::AppHandle) -> Result<(), String> {
         return Err("仍有云端连接或任务，请先确认成品已保存并明确释放实例，再退出。".into());
     }
     lifecycle(&app, "exit-requested");
-    shutdown_backends(&app);
+    // All exit paths converge on RunEvent::Exit. Don't block the menu/IPC handler.
     app.exit(0);
     Ok(())
 }
 
 /// 尝试在桌面端同级目录查找并静默启动外部 FastAPI sidecar 后端；Android 下直接走纯 Rust 内嵌内核
 #[cfg(not(target_os = "android"))]
-fn spawn_bundled_backend() -> Option<Child> {
-    let exe_dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+fn spawn_bundled_backend() -> std::io::Result<Option<Sidecar>> {
+    let exe = std::env::current_exe()?;
+    let exe_dir = exe.parent().ok_or(std::io::ErrorKind::NotFound)?;
     let candidates = [
         exe_dir.join("bettercolab-backend.exe"),
         exe_dir.join("bettercolab-backend-x86_64-pc-windows-msvc.exe"),
         exe_dir.join("bettercolab-backend"),
     ];
 
-    let binary = candidates.into_iter().find(|p| p.is_file())?;
+    let Some(binary) = candidates.into_iter().find(|p| p.is_file()) else {
+        return Ok(None);
+    };
     let mut cmd = Command::new(binary);
     cmd.args(["--port", &bettercolab_core::DEFAULT_PORT.to_string()]);
 
     #[cfg(target_os = "windows")]
     {
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.arg("--desktop-stdin");
         if let Some(temp) = window_paths::child_temp() {
             cmd.env("TEMP", temp).env("TMP", temp).env("TMPDIR", temp);
         }
+        Sidecar::spawn(&mut cmd).map(Some)
     }
-
-    cmd.spawn().ok()
+    #[cfg(not(windows))]
+    { cmd.spawn().map(Some) }
 }
 
 #[cfg(target_os = "android")]
-fn spawn_bundled_backend() -> Option<Child> {
-    None
+fn spawn_bundled_backend() -> std::io::Result<Option<Sidecar>> {
+    Ok(None)
 }
 
 fn shutdown_backends(app: &tauri::AppHandle) {
@@ -237,18 +246,16 @@ fn shutdown_backends(app: &tauri::AppHandle) {
         None
     };
 
-    if let Some(mut child) = child_opt {
-        #[cfg(target_os = "windows")]
+    if let Some(child) = child_opt {
+        lifecycle(app, "sidecar-stopping");
+        #[cfg(windows)]
+        lifecycle(app, child.stop());
+        #[cfg(not(windows))]
         {
-            // PyInstaller --onefile 启动器会派生子进程；先按进程树强制结束避免任务管理器残留
-            let mut kill_tree = Command::new("taskkill");
-            kill_tree
-                .args(["/PID", &child.id().to_string(), "/T", "/F"])
-                .creation_flags(CREATE_NO_WINDOW);
-            let _ = kill_tree.status();
+            let mut child = child;
+            let _ = child.kill();
+            let _ = child.wait();
         }
-        let _ = child.kill();
-        let _ = child.wait();
     }
 
     let handle_opt = if let Some(state) = app.try_state::<EmbeddedServerState>() {
@@ -305,7 +312,9 @@ pub fn run() {
         .setup(|app| {
             lifecycle(app.handle(), "start");
             let mut sidecar_started = false;
-            if let Some(child) = spawn_bundled_backend() {
+            if let Some(child) = spawn_bundled_backend().inspect_err(|_| {
+                lifecycle(app.handle(), "sidecar-start-failed");
+            })? {
                 let state = app.state::<SidecarState>();
                 if let Ok(mut guard) = state.0.lock() {
                     *guard = Some(child);
@@ -407,6 +416,8 @@ pub fn run() {
                     lifecycle(window.app_handle(), "close-minimized-active");
                     api.prevent_close();
                     let _ = window.minimize();
+                } else if window.label() == "main" {
+                    lifecycle(window.app_handle(), "close-idle");
                 }
             }
         })

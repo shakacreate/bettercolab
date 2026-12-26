@@ -411,7 +411,7 @@ class RuntimeManager:
         if self._ticker is None:
             self._ticker = asyncio.create_task(self._loop())
 
-    async def stop(self) -> None:
+    async def stop(self, *, release: bool = True) -> None:
         self._closing = True
         if self._account_task is not None and not self._account_task.done():
             self._account_task.cancel()
@@ -427,7 +427,11 @@ class RuntimeManager:
                 await self._poll
             self._poll = None
         try:
-            if self._state != "disconnected" or self._release_task is not None:
+            # Desktop shutdown detaches local resources. Only finish a release
+            # already requested by the user or idle policy, never initiate one.
+            if self._release_task is not None:
+                await asyncio.shield(self._release_task)
+            elif release and self._state != "disconnected":
                 await self.disconnect()
         finally:
             close = getattr(self.provider, "close", None)

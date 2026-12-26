@@ -902,13 +902,19 @@ class ColabProvider:
             headers={"X-Colab-Client-Agent": _AGENT, "X-Colab-Runtime-Proxy-Token": runtime.proxy_token},
             params={"authuser": "0", "colab-runtime-proxy-token": runtime.proxy_token, "format":"text"},
             timeout=12)
+        if epoch != self._generation or self._runtime is not runtime:
+            raise ProviderError("实例已变化。")
         response.raise_for_status()
         if len(response.content) > 65536:
             raise ValueError("回执过大。")
         raw = response.json()
+        if not isinstance(raw, dict) or not isinstance(raw.get("content"), str):
+            raise ValueError("回执内容无效。")
         content = raw["content"]
         if raw.get("format") == "base64":
-            content = base64.b64decode(content)
+            content = base64.b64decode("".join(content.split()), validate=True)
+        elif raw.get("format") not in (None, "text"):
+            raise ValueError("回执格式无效。")
         return json.loads(content)
 
     async def _mount(self, confirmation: DriveConfirmation | None = None) -> None:
