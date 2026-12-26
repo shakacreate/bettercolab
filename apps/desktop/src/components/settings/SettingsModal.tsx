@@ -4,7 +4,7 @@ import { GoogleAccountCard } from '../auth/GoogleAccount';
 import { NetworkProxyField } from './NetworkProxyField';
 import type { MaintenanceAction } from '../../types/bettercolab';
 import { ConfirmActionDialog } from '../common/ConfirmActionDialog';
-import { BetterColabApiClient } from '../../services/apiClient';
+import { BetterColabApiClient, effectiveBackend } from '../../services/apiClient';
 import { useApp } from '../../store/AppContext';
 
 export const SettingsModal: React.FC = () => {
@@ -143,6 +143,11 @@ export const SettingsModal: React.FC = () => {
               </button>
             </div>
 
+            {effectiveBackend(backendUrl) !== backendUrl.replace(/\/+$/, '') && (
+              <p className="text-[13px] text-[var(--text-muted)]">
+                本次使用 {effectiveBackend(backendUrl)}，下次启动时会重新检测默认端口。
+              </p>
+            )}
             {probeMsg && (
               <div className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
                 {probeMsg}

@@ -39,15 +39,37 @@ export type Profile = {id:string; provider:string; label:string};
 export type CloudMachine = {id:string; gpu:string; status:string; ssh:string; target:string};
 export type CloudModel = {id:string; filename:string; sizeBytes:number; source:string; revision:string; sha256:string};
 
+const defaultBackend = /^http:\/\/(127\.0\.0\.1|localhost):8765$/;
+let desktopOrigin: string | undefined;
+
+// The port comes from the desktop's private child pipe, never localStorage.
+// Keep the saved default stable across restarts, including settings probes.
+export function setDesktopPort(port: number) {
+  if (!Number.isInteger(port) || port < 1024 || port > 65535 || desktopOrigin) {
+    throw new Error('无效的本地服务端口');
+  }
+  desktopOrigin = `http://127.0.0.1:${port}`;
+  apiClient.setBaseUrl(desktopOrigin);
+}
+
+export function effectiveBackend(url: string) {
+  const origin = url.replace(/\/+$/, '');
+  return desktopOrigin && defaultBackend.test(origin) ? desktopOrigin : origin;
+}
+
 export class BetterColabApiClient {
   private baseUrl: string;
 
   constructor(baseUrl = 'http://127.0.0.1:8765') {
-    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    this.baseUrl = effectiveBackend(baseUrl);
   }
 
   setBaseUrl(url: string) {
-    this.baseUrl = url.replace(/\/+$/, '');
+    this.baseUrl = effectiveBackend(url);
+  }
+
+  private isAccountBackend() {
+    return desktopOrigin ? this.baseUrl === desktopOrigin : defaultBackend.test(this.baseUrl);
   }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -88,7 +110,7 @@ export class BetterColabApiClient {
   }
 
   accounts(action:string, provider='google', accountId='', label='', apiKey?:string) {
-    if (!/^http:\/\/(127\.0\.0\.1|localhost):8765$/.test(this.baseUrl))
+    if (!this.isAccountBackend())
       throw new Error('仅支持默认本机后端管理账号。');
     return this.request<{accounts:Profile[];instances?:CloudMachine[]}>('/api/v1/accounts', {
       method:'POST', body:JSON.stringify({action,provider,accountId,label,apiKey}), redirect:'error', cache:'no-store'
@@ -104,7 +126,7 @@ export class BetterColabApiClient {
   }
 
   cloudInstances(provider:string, apiKey:string) {
-    if (!/^http:\/\/(127\.0\.0\.1|localhost):8765$/.test(this.baseUrl))
+    if (!this.isAccountBackend())
       throw new Error('平台密钥只能通过默认本机后端查询。');
     return this.request<{instances:CloudMachine[]}>('/api/v1/cloud/instances', {
       method:'POST', body:JSON.stringify({provider,apiKey}), redirect:'error', cache:'no-store'

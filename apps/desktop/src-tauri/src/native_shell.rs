@@ -75,12 +75,12 @@ mod win {
 #[cfg(windows)]
 pub use win::*;
 
-pub fn trusted_loopback(url:&str) -> bool {
+pub fn trusted_loopback(url:&str, backend_port: Option<u16>) -> bool {
     let Some(rest)=url.strip_prefix("http://127.0.0.1:") else {return false};
     let Some((port,path))=rest.split_once('/') else {return false};
     if !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().unwrap_or(0)<1024 {return false}
     if path.is_empty() {return true}
-    port=="8765" && path.strip_prefix("api/v1/colab/drive-browser/")
+    backend_port.is_some_and(|p| port == p.to_string()) && path.strip_prefix("api/v1/colab/drive-browser/")
         .is_some_and(|key| key.len()==32 && key.bytes().all(|b|b.is_ascii_hexdigit()))
 }
 
@@ -98,10 +98,14 @@ mod tests {
     use super::*;
     #[test]
     fn restrict_loopback_actions() {
-        assert!(trusted_loopback("http://127.0.0.1:9251/"));
-        assert!(trusted_loopback("http://127.0.0.1:8765/api/v1/colab/drive-browser/0123456789abcdef0123456789abcdef"));
+        assert!(trusted_loopback("http://127.0.0.1:9251/", None));
+        let drive = "http://127.0.0.1:8765/api/v1/colab/drive-browser/0123456789abcdef0123456789abcdef";
+        assert!(trusted_loopback(drive, Some(8765)));
+        assert!(!trusted_loopback(drive, None));
+        assert!(!trusted_loopback(drive, Some(54321)));
+        assert!(trusted_loopback(&drive.replace(":8765/", ":54321/"), Some(54321)));
         for url in ["http://127.0.0.1:9251/foo","http://127.0.0.1:80/","http://127.0.0.1:9251@evil/","http://localhost:8451/","file:///C:/"] {
-            assert!(!trusted_loopback(url));
+            assert!(!trusted_loopback(url, Some(8765)));
         }
     }
 }

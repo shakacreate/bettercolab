@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import os
+import socket
 import sys
 import threading
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from copy import deepcopy
 from inspect import isawaitable
 from pathlib import Path
@@ -562,10 +564,83 @@ def _watch_desktop(pipe_fd: int, server: uvicorn.Server) -> None:
     server.should_exit = True
 
 
+class _DesktopServer(uvicorn.Server):
+    async def startup(self, sockets=None):
+        await super().startup(sockets=sockets)
+        if self.started and not self.should_exit:
+            # Only this child's stdout pipe can authorize desktop startup.
+            print(f"BC_READY {self.config.port}", flush=True)
+
+
+@contextmanager
+def _desktop_instance(port: int):
+    """Keep two Windows desktops from opening the same queue on different ports."""
+    if os.name != "nt":
+        yield
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    ctypes.set_last_error(0)
+    handle = kernel.CreateMutexW(None, False, rf"Local\dev.bettercolab.desktop.{port}")
+    error = ctypes.get_last_error()
+    if not handle:
+        raise ctypes.WinError(error)
+    try:
+        if error == 183:  # ERROR_ALREADY_EXISTS
+            print("BC_DUPLICATE", flush=True)
+            raise SystemExit(1)
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _bind_desktop(listener: socket.socket, port: int, auto_port: bool) -> int:
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    try:
+        listener.bind((HOST, port))
+    except OSError as exc:
+        if not auto_port or (exc.errno not in (errno.EADDRINUSE, errno.EACCES)
+                             and getattr(exc, "winerror", None) not in (10013, 10048)):
+            raise
+        # Windows can assign 8765 to an outgoing connection without a listener.
+        listener.bind((HOST, 0))
+    return listener.getsockname()[1]
+
+
+def _run_desktop(port: int, auto_port: bool) -> None:
+    # Reserve the port before opening state or starting account observers.
+    # Pass the same socket to Uvicorn so there's no check-then-bind race.
+    with _desktop_instance(port), socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        try:
+            port = _bind_desktop(listener, port, auto_port)
+        except OSError as exc:
+            if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048:
+                print("BC_BUSY", flush=True)
+            elif exc.errno == errno.EACCES or getattr(exc, "winerror", None) == 10013:
+                print("BC_DENIED", flush=True)
+            else:
+                print("BC_BIND_FAILED", flush=True)
+            raise SystemExit(1) from exc
+        server = _DesktopServer(uvicorn.Config(
+            create_app(desktop_sidecar=True), host=HOST, port=port,
+            access_log=False, timeout_graceful_shutdown=1,
+        ))
+        threading.Thread(target=_watch_desktop, args=(sys.stdin.fileno(), server),
+                         name="desktop-lifetime", daemon=True).start()
+        server.run(sockets=[listener])
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="BetterColab desktop sidecar (loopback only)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--desktop-stdin", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--desktop-auto-port", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--check-storage", action="store_true", help="Probe local export and recovery storage and exit")
     args = parser.parse_args(argv)
     if args.check_storage:
@@ -579,13 +654,7 @@ def main(argv: list[str] | None = None) -> None:
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     if args.desktop_stdin:
-        server = uvicorn.Server(uvicorn.Config(
-            create_app(desktop_sidecar=True), host=HOST, port=args.port,
-            access_log=False, timeout_graceful_shutdown=1,
-        ))
-        threading.Thread(target=_watch_desktop, args=(sys.stdin.fileno(), server),
-                         name="desktop-lifetime", daemon=True).start()
-        server.run()
+        _run_desktop(args.port, args.desktop_auto_port)
     else:
         uvicorn.run(create_app(), host=HOST, port=args.port, access_log=False)
 

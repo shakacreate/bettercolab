@@ -55,11 +55,41 @@ fn lifecycle(_app: &tauri::AppHandle, event: &'static str) {
 struct SidecarState(Mutex<Option<Sidecar>>);
 struct EmbeddedServerState(Mutex<Option<bettercolab_core::ServerHandle>>);
 
+// A successful HTTP probe alone could belong to a different process.
+#[tauri::command]
+fn backend_port(app: tauri::AppHandle) -> Result<Option<u16>, &'static str> {
+    let result = managed_port(&app);
+    match result {
+        Ok(Some(port)) if port != bettercolab_core::DEFAULT_PORT => lifecycle(&app, "sidecar-ready-alternate"),
+        Ok(Some(_)) => lifecycle(&app, "sidecar-ready"),
+        Err(reason) => lifecycle(&app, reason),
+        Ok(None) => {}
+    }
+    result
+}
+
+fn managed_port(_app: &tauri::AppHandle) -> Result<Option<u16>, &'static str> {
+    #[cfg(windows)]
+    {
+        let state = _app.state::<SidecarState>();
+        let guard = state.0.lock().map_err(|_| "sidecar-state-error")?;
+        if let Some(child) = guard.as_ref() {
+            return child.port();
+        }
+        let embedded = _app.state::<EmbeddedServerState>();
+        let server = embedded.0.lock().map_err(|_| "sidecar-state-error")?;
+        Ok(server.as_ref().map(|_| bettercolab_core::DEFAULT_PORT))
+    }
+    #[cfg(not(windows))]
+    Ok(Some(bettercolab_core::DEFAULT_PORT))
+}
+
 /// 获取默认本地回环后端地址（支持环境变量覆盖）
 #[tauri::command]
-fn get_default_backend_url() -> String {
+fn get_default_backend_url(app: tauri::AppHandle) -> String {
     std::env::var("BETTERCOLAB_BACKEND_URL")
-        .unwrap_or_else(|_| format!("http://127.0.0.1:{}", bettercolab_core::DEFAULT_PORT))
+        .unwrap_or_else(|_| managed_port(&app).ok().flatten()
+            .map(|port| format!("http://127.0.0.1:{port}")).unwrap_or_default())
 }
 
 /// 在系统文件管理器中打开本地成品保存目录（若不存在则先创建）
@@ -105,9 +135,11 @@ fn open_local_folder(path: String) -> Result<(), String> {
 
 /// 在系统默认浏览器中打开受信任的官方向导或控制台链接
 #[tauri::command]
-fn open_external_url(url: String) -> Result<(), String> {
+fn open_external_url(_app: tauri::AppHandle, url: String) -> Result<(), String> {
     #[cfg(windows)]
-    if native_shell::trusted_loopback(&url) {return native_shell::launch(&url);}
+    if native_shell::trusted_loopback(&url, managed_port(&_app).ok().flatten()) {
+        return native_shell::launch(&url);
+    }
     if url.is_empty()
         || url.len() > 2048
         || url.chars().any(|c| c.is_control() || c.is_whitespace())
@@ -220,7 +252,7 @@ fn spawn_bundled_backend() -> std::io::Result<Option<Sidecar>> {
 
     #[cfg(target_os = "windows")]
     {
-        cmd.arg("--desktop-stdin");
+        cmd.args(["--desktop-stdin", "--desktop-auto-port"]);
         if let Some(temp) = window_paths::child_temp() {
             cmd.env("TEMP", temp).env("TMP", temp).env("TMPDIR", temp);
         }
@@ -423,6 +455,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             protect_active_job,
+            backend_port,
             get_default_backend_url,
             open_local_folder,
             native_shell::choose_output_folder,

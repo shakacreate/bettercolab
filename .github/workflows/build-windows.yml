@@ -52,6 +52,14 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo test --lib --locked
 
+      - name: Check frozen backend startup and port conflicts
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --lib --locked -- --ignored --exact windows_sidecar::tests::frozen_backend_startup
+
+      - name: Check desktop loopback routing
+        working-directory: apps/desktop
+        run: node --experimental-strip-types --test tests/backend_port.test.mjs
+
       - name: Build Tauri Windows installer
         working-directory: apps/desktop
         run: npm run tauri build -- --bundles nsis --config src-tauri/tauri.release.conf.json
